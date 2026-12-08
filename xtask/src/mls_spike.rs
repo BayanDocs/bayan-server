@@ -365,7 +365,7 @@ mod tests {
     const SERVER_POLICY: &str = include_str!("../../deny.toml");
     const SPIKE_POLICY: &str = include_str!("../../spikes/mls/deny.toml");
 
-    /// Checks that `spike` is `server` byte for byte, except for exactly one added line for each of `SPIKE_ADVISORIES`, in that order and one after the other, inside the `ignore` list of `[advisories]` (after its line `ignore = [` and before the line `]` that closes it), and that each of these lines is exactly `  { id = "<advisory>", reason = "…" },` with a reason that contains no `"` and no `\`, so that each line holds its one exception and nothing else: no further exception, as a table or a bare string, and no other key. Also checks that the `ignore` list of `server` is empty, its line `ignore = [` directly followed by the line `]`, so that the server's own audit has no advisory exception, whatever an entry there would hold and however it would write an ID (a TOML escape such as `0` writes the same ID with other characters). The server keeps no advisory exception of its own: one that a future security alert needs changes this check in a reviewed pull request, together with the owner's acceptance, and so does a further exception for the spike. It reads both files line by line, so it also refuses `'''` and `"""`, which open and close multi-line strings, on every line of `server` that is not a comment: a multi-line string could hide a fake `ignore = [` and `]` while a real list follows. Its job is narrow: keep the spike's exceptions out of the server's audit, and keep the two files in step. It does not judge the policy that both files share: a setting in both, such as a crate excluded from the graph, changes what both audits see, and the security review that CODEOWNERS requires for every change to either file is where such a weakening is caught.
+    /// Checks that `spike` is `server` byte for byte, except for exactly one added line for each of `SPIKE_ADVISORIES`, in that order and one after the other, inside the `ignore` list of `[advisories]` (after its line `ignore = [` and before the line `]` that closes it), and that each of these lines is exactly `  { id = "<advisory>", reason = "…" },` with a reason that contains no `"` and no `\`, so that each line holds its one exception and nothing else: no further exception, as a table or a bare string, and no other key. Also checks that the `ignore` list of `server` is empty, its line `ignore = [` directly followed by the line `]`, so that the server's own audit has no advisory exception, whatever an entry there would hold and however it would write an ID (a TOML escape such as `\u0030` writes the same ID with other characters). The server keeps no advisory exception of its own: one that a future security alert needs changes this check in a reviewed pull request, together with the owner's acceptance, and so does a further exception for the spike. It reads both files line by line, so it also refuses `'''` and `"""`, which open and close multi-line strings, on every line of `server` that is not a comment: a multi-line string could hide a fake `ignore = [` and `]` while a real list follows. Its job is narrow: keep the spike's exceptions out of the server's audit, and keep the two files in step. It does not judge the policy that both files share: a setting in both, such as a crate excluded from the graph, changes what both audits see, and the security review that CODEOWNERS requires for every change to either file is where such a weakening is caught.
     fn check_spike_policy(server: &str, spike: &str) -> Result<(), String> {
         let server_lines: Vec<&str> = server.split_inclusive('\n').collect();
         let spike_lines: Vec<&str> = spike.split_inclusive('\n').collect();
@@ -460,6 +460,85 @@ mod tests {
     #[test]
     fn the_spike_policy_is_the_servers_plus_its_advisory_exceptions() {
         assert_eq!(check_spike_policy(SERVER_POLICY, SPIKE_POLICY), Ok(()));
+    }
+
+    /// The MLS spike's lockfile, as checked out.
+    const SPIKE_LOCKFILE: &str = include_str!("../../spikes/mls/Cargo.lock");
+
+    /// Checks that every curve25519-dalek in `lockfile` is either 4.1.3, the one version for which the owner accepted RUSTSEC-2026-0620 in the spike, or 5.1.0 or later, which fix it. cargo-deny ignores an advisory by its ID, whatever version it finds it in, so the exception in `spikes/mls/deny.toml` would also hide any other affected version (1.1.0 to 5.0.0, and the pre-releases of 5.1.0) that came back into the spike's lockfile: this check refuses them instead. It reads the exact version of every `[[package]]` entry named `curve25519-dalek`, and refuses a version that it cannot read as three numbers with an optional pre-release.
+    fn check_curve25519_dalek(lockfile: &str) -> Result<(), String> {
+        for entry in lockfile.split("[[package]]\n").skip(1) {
+            let field = |key: &str| {
+                entry
+                    .lines()
+                    .find_map(|line| line.strip_prefix(&format!("{key} = \""))?.strip_suffix('"'))
+            };
+            if field("name") != Some("curve25519-dalek") {
+                continue;
+            }
+            let version = field("version").ok_or("an entry of curve25519-dalek has no version")?;
+            if version == "4.1.3" {
+                continue;
+            }
+            let unreadable = || format!("cannot read the version {version} of curve25519-dalek");
+            let (release, pre_release) = match version.split_once('-') {
+                Some((release, pre_release)) => (release, Some(pre_release)),
+                None => (version, None),
+            };
+            let numbers = release
+                .split('.')
+                .map(str::parse::<u64>)
+                .collect::<Result<Vec<u64>, _>>()
+                .map_err(|_| unreadable())?;
+            let [major, minor, patch] = numbers[..] else {
+                return Err(unreadable());
+            };
+            // 5.1.0 and later fix RUSTSEC-2026-0620; a pre-release of 5.1.0 comes before 5.1.0.
+            let fixed = (major, minor, patch) > (5, 1, 0)
+                || ((major, minor, patch) == (5, 1, 0) && pre_release.is_none());
+            if !fixed {
+                return Err(format!(
+                    "spikes/mls/Cargo.lock has curve25519-dalek {version}, which RUSTSEC-2026-0620 affects: the spike's exception was accepted for 4.1.3 only, but cargo-deny would ignore the advisory for this version too; move it to 5.1.0 or later"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The exception for RUSTSEC-2026-0620 covers curve25519-dalek 4.1.3 only, but cargo-deny applies it to every version of the crate: no other affected version may be in the spike's lockfile.
+    #[test]
+    fn the_spikes_curve25519_dalek_is_4_1_3_or_fixed() {
+        assert_eq!(check_curve25519_dalek(SPIKE_LOCKFILE), Ok(()));
+    }
+
+    /// The spike's lockfile with its curve25519-dalek 5.1.0 replaced by other versions: the affected ones and an unreadable one fail the check, the fixed ones pass.
+    #[test]
+    fn refuses_another_affected_curve25519_dalek() {
+        let fixed = "name = \"curve25519-dalek\"\nversion = \"5.1.0\"\n";
+        let with = |version: &str| {
+            edited(
+                SPIKE_LOCKFILE,
+                fixed,
+                &format!("name = \"curve25519-dalek\"\nversion = \"{version}\"\n"),
+            )
+        };
+        for version in [
+            "5.0.0",
+            "5.1.0-rc.1",
+            "4.1.2",
+            "4.2.0",
+            "1.1.0",
+            "5.x",
+            "5.1",
+        ] {
+            assert!(
+                check_curve25519_dalek(&with(version)).is_err(),
+                "curve25519-dalek {version} in the spike's lockfile passed the check"
+            );
+        }
+        for version in ["5.1.1", "5.2.0-rc.1", "6.0.0"] {
+            assert_eq!(check_curve25519_dalek(&with(version)), Ok(()));
+        }
     }
 
     /// `text` with the first occurrence of `from` replaced by `to`; fails if `from` does not occur, so that no negative case passes because its edit missed.
@@ -590,7 +669,7 @@ mod tests {
         let mut entries = vec![
             // The spike's first advisory with a TOML Unicode escape for the first 0 of 0387, which TOML, and so cargo-deny, reads as the same ID.
             concat!(
-                r#"  { id = "RUSTSEC-2026-0387", reason = "escaped" },"#,
+                r#"  { id = "RUSTSEC-2026-\u0030387", reason = "escaped" },"#,
                 "\n"
             ),
             // Another advisory, as a bare string and as a table.
