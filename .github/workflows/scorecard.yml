@@ -33,9 +33,9 @@ jobs:
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
     env:
-      # Scorecard 5.6.0, published 2026-10-12. The SHA-256 is the one in the release's scorecard_checksums.txt.
-      SCORECARD_VERSION: 5.6.0
-      SCORECARD_SHA256: 19bde07129450cb65a95c6e3b9f34e034341579e6f0e241546ec3ae6efb2dd9a
+      # Scorecard 5.7.0, published 2026-11-19. The SHA-256 is the one in the release's scorecard_checksums.txt.
+      SCORECARD_VERSION: 5.7.0
+      SCORECARD_SHA256: 3b08ec0a8681806c3e744ec9210742a502c7d66f06f25523b70f7128738235d3
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -125,6 +125,6 @@ jobs:
           path: ${{ runner.temp }}/results
 
       - name: Upload to code scanning
-        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: ${{ runner.temp }}/results/scorecard.sarif

@@ -2,7 +2,7 @@
 # Languages: GitHub Actions (the workflows), Python (the checks in .github/) and Rust (the server's workspace). The MLS spike (spikes/mls), a time-boxed experiment with a workspace and Cargo.lock of its own, is not scanned; the supply-chain checks below cover its Cargo.lock too.
 # None of these languages needs a build, but CodeQL's Rust extractor runs `cargo check` on the workspace to learn what build scripts and procedural macros produce, which runs code of the dependencies. The Rust analysis job therefore holds no write permission, like every analysis job here, and first runs the same supply-chain checks as ci.yml's first job, so that no dependency they would reject runs here either. With CodeQL 2.27.4 that `cargo check` runs to completion, so the dependencies' build scripts and procedural macros run in this read-only job, after its supply-chain checks, and CodeQL expands macros.
 # Each language has two jobs, so that no job that runs CodeQL, or code of this repository, of its tools or of its dependencies, holds a token that can write (X-004; AGENTS.md, workflow conventions). "CodeQL analysis (<language>)" analyses with read permissions only and keeps its results, one SARIF file, as a workflow artifact for a day. "CodeQL (<language>)", the check that main's ruleset requires, holds security-events: write and, after a first step that fails unless its analysis succeeded, runs only GitHub's own actions and one check: it checks out the repository without credentials, downloads that file by the ID that the analysis recorded, checks it against the SHA-256 that the analysis recorded (sha256sum), and uploads it to code scanning (FU-36). It runs even when its analysis failed, so that the check fails instead of being skipped, which GitHub would count as passed. The upload jobs keep the ids of the jobs that analysed and uploaded before X-004 (analyze for the matrix), because code scanning tells its configurations apart by the workflow, the job id, the matrix and the category: with new ids, it would see new configurations, and the old ones would stay behind on main with their alerts.
-# CodeQL's engine, the CodeQL bundle, is downloaded by this workflow and checked against the SHA-256 that its release publishes, then handed to the CodeQL action, which would otherwise download it without checking a hash. Keep CODEQL_VERSION equal to the bundle that the pinned github/codeql-action names in its src/defaults.json (version 4.39.3 names 2.27.4), and update both together in the monthly dependency session, in all five BayanDocs repositories.
+# CodeQL's engine, the CodeQL bundle, is downloaded by this workflow and checked against the SHA-256 that its release publishes, then handed to the CodeQL action, which would otherwise download it without checking a hash. Keep CODEQL_VERSION equal to the bundle that the pinned github/codeql-action names in its src/defaults.json (version 4.39.7 names 2.27.7), and update both together in the monthly dependency session, in all five BayanDocs repositories.
 # Workflow conventions (AGENTS.md): GitHub's own actions only, pinned to full commit SHAs with the version in a comment; per-job permissions; no credentials kept after checkout; timeouts; the pull_request and merge_group triggers (never pull_request_target).
 name: CodeQL
 
@@ -24,9 +24,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # The CodeQL bundle 2.27.4 (codeql-bundle-v2.27.4, published 2026-11-02). The SHA-256 is the one in the release's codeql-bundle-linux64.tar.zst.checksum.txt.
-  CODEQL_VERSION: 2.27.4
-  CODEQL_BUNDLE_SHA256: da3e952c7fe978a0b6b93e75d9cbabbdf8535667ca0810bd4b2ae37bc840ffee
+  # The CodeQL bundle 2.27.7 (codeql-bundle-v2.27.7, published 2026-12-14). The SHA-256 is the one in the release's codeql-bundle-linux64.tar.zst.checksum.txt.
+  CODEQL_VERSION: 2.27.7
+  CODEQL_BUNDLE_SHA256: 929faa2683c903257ba137f4433611ba7780993fa323286173211949cf6cf29e
 
 jobs:
   analysis:
@@ -64,7 +64,7 @@ jobs:
 
       # No cache of CodeQL's own (FU-36): the three settings below turn off every cache that the pinned action restores or saves, so that no cache entry, which a job of an earlier run on main could have planted under a key not used yet, reaches an analysis (the action unpacks a TRAP cache of the same language for pull requests when none matches their base), and no analysis saves one. Check them again whenever the pin of github/codeql-action moves. The cost: the analysis extracts everything anew in every run.
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         env:
           # No overlay analysis, and with it no overlay-base database cache and no overlay status cache, which GitHub's feature flags could otherwise switch on; the action reads this variable in init only and keeps the mode for analyze.
           CODEQL_OVERLAY_DATABASE_MODE: none
@@ -79,7 +79,7 @@ jobs:
 
       # Instead of uploading, the analysis writes the results as CodeQL would upload them (post-processed: matched to the pull request's changes, fingerprinted and given their category) to codeql-sarif/upload.sarif. It does not upload the CodeQL database either, which CodeQL does on main and which needs the write permission too.
       - name: Analyze
-        uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: /language:${{ matrix.language }}
           upload: never
@@ -157,7 +157,7 @@ jobs:
 
       # Exactly one file: with several, upload-sarif would download the CodeQL bundle, without checking its hash, and run it to merge them.
       - name: Upload to code scanning
-        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: ${{ runner.temp }}/codeql-sarif/upload.sarif
           category: /language:${{ matrix.language }}
@@ -206,7 +206,7 @@ jobs:
 
       # No cache of CodeQL's own (FU-36): the three settings below turn off every cache that the pinned action restores or saves, so that no cache entry, which a job of an earlier run on main could have planted under a key not used yet, reaches an analysis (the action unpacks a TRAP cache of the same language for pull requests when none matches their base), and no analysis saves one. Check them again whenever the pin of github/codeql-action moves. The cost: the analysis extracts everything anew in every run.
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         env:
           # No overlay analysis, and with it no overlay-base database cache and no overlay status cache, which GitHub's feature flags could otherwise switch on; the action reads this variable in init only and keeps the mode for analyze.
           CODEQL_OVERLAY_DATABASE_MODE: none
@@ -224,7 +224,7 @@ jobs:
 
       # As in the analysis job above: the results go to a file for the upload job, and the database is not uploaded.
       - name: Analyze
-        uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: /language:rust
           upload: never
@@ -300,7 +300,7 @@ jobs:
         run: echo "$SHA256  $RUNNER_TEMP/codeql-sarif/upload.sarif" | sha256sum --check --strict
 
       - name: Upload to code scanning
-        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: ${{ runner.temp }}/codeql-sarif/upload.sarif
           category: /language:rust
