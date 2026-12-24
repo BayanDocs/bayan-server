@@ -128,9 +128,16 @@ pub struct Client {
     provisional_key_material: Cell<bool>,
 }
 
-/// The capabilities every client announces in its leaf: basic credentials and the roster extension (the group context requires both).
+/// The capabilities every client announces in its leaf: the ciphersuites the spike uses, basic credentials and the roster extension (the group context requires both). A leaf must list its group's ciphersuite; until OpenMLS 0.10 the builder filled in a default list that contained the spike's suites, and now the list starts empty.
 fn capabilities() -> Capabilities {
     Capabilities::builder()
+        .ciphersuites(
+            Suite::all()
+                .iter()
+                .copied()
+                .map(Suite::ciphersuite)
+                .collect(),
+        )
         .extensions(vec![ExtensionType::Unknown(ROSTER_EXTENSION_TYPE)])
         .credentials(vec![CredentialType::Basic])
         .build()
@@ -773,8 +780,10 @@ impl Client {
         context: &[u8],
         length: usize,
     ) -> Result<Vec<u8>, ClientError> {
+        // Since OpenMLS 0.10 the secret comes in a wrapper that zeroizes it when dropped; the spike hands out a copy of its bytes, as before.
         self.group(group_id)?
             .export_secret(self.provider.crypto(), label, context, length)
+            .map(|secret| secret.as_slice().to_vec())
             .map_err(mls)
     }
 }

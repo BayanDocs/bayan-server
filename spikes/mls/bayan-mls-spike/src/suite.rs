@@ -9,7 +9,7 @@ pub enum Suite {
     Classical,
     /// `MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519` (0x0003): a second classical suite, used to test group re-creation between suites without provisional code points.
     ClassicalChaCha,
-    /// **PROVISIONAL — test only.** `MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519`, the first hybrid post-quantum suite of draft-ietf-mls-pq-ciphersuites (ML-KEM-768 + X25519, "X-Wing", with AES-128-GCM, SHA-256 and Ed25519). OpenMLS 0.9 gives it the provisional code point 0x004F; IANA has not assigned one, so groups with it must never be persisted ([`Suite::is_provisional`]).
+    /// **PROVISIONAL — test only.** `MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519`, the first hybrid post-quantum suite of draft-ietf-mls-pq-ciphersuites (ML-KEM-768 + X25519, "X-Wing", with AES-128-GCM, SHA-256 and Ed25519). OpenMLS 0.10 gives it the code point 0x0010, from version 08 of the draft (OpenMLS 0.9 used 0x004F); IANA has not assigned one, so it is still provisional and groups with it must never be persisted ([`Suite::is_provisional`]).
     #[cfg(feature = "provisional-pq")]
     ProvisionalHybridPq,
 }
@@ -68,7 +68,7 @@ impl Suite {
             Suite::ClassicalChaCha => "0x0003 X25519/ChaCha20-Poly1305/Ed25519",
             #[cfg(feature = "provisional-pq")]
             Suite::ProvisionalHybridPq => {
-                "0x004F ML-KEM-768+X25519/AES-128-GCM/Ed25519 (PROVISIONAL, test only)"
+                "0x0010 ML-KEM-768+X25519/AES-128-GCM/Ed25519 (PROVISIONAL, test only)"
             }
         }
     }
@@ -93,7 +93,7 @@ mod tests {
     #[cfg(feature = "provisional-pq")]
     #[wasm_bindgen_test(unsupported = test)]
     fn the_hybrid_suite_is_provisional() {
-        assert_eq!(u16::from(Suite::ProvisionalHybridPq.ciphersuite()), 0x004F);
+        assert_eq!(u16::from(Suite::ProvisionalHybridPq.ciphersuite()), 0x0010);
         assert!(Suite::ProvisionalHybridPq.is_provisional());
         assert!(Suite::ProvisionalHybridPq.label().contains("PROVISIONAL"));
     }
