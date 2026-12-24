@@ -465,19 +465,48 @@ mod tests {
     /// The MLS spike's lockfile, as checked out.
     const SPIKE_LOCKFILE: &str = include_str!("../../spikes/mls/Cargo.lock");
 
-    /// Checks that every curve25519-dalek in `lockfile` is either 4.1.3, the one version for which the owner accepted RUSTSEC-2026-0620 in the spike, or 5.1.0 or later, which fix it. cargo-deny ignores an advisory by its ID, whatever version it finds it in, so the exception in `spikes/mls/deny.toml` would also hide any other affected version (1.1.0 to 5.0.0, and the pre-releases of 5.1.0) that came back into the spike's lockfile: this check refuses them instead. It reads the exact version of every `[[package]]` entry named `curve25519-dalek`, and refuses a version that it cannot read as three numbers with an optional pre-release.
+    /// Checks the curve25519-dalek entries of `lockfile`: 4.1.3, the one version for which the owner accepted RUSTSEC-2026-0620 in the spike, must still be there, and every other one must be 5.1.0 or later, which fix the advisory. cargo-deny ignores an advisory by its ID, whatever version it finds it in, so the exception in `spikes/mls/deny.toml` would also hide any other affected version (1.1.0 to 5.0.0, and the pre-releases of 5.1.0) that came back into the spike's lockfile: this check refuses them instead. Once 4.1.3 is gone, the exception must go too, so the check fails then, with a message of its own when it finds no curve25519-dalek at all, which could also mean that it read the file wrongly.
+    ///
+    /// It reads the file line by line, as `str::lines` splits it (at each line feed, without a carriage return before it), so that a line ending in a carriage return and a line feed cannot hide an entry: every line that is exactly `[[package]]` starts a package entry, and any other line that starts a table (its first character after spaces and tabs is `[`) is refused, because Cargo writes no other table into the spike's lockfile, and an entry behind another spelling of `[[package]]` would otherwise go unread. In an entry, it reads `name` and `version` as `key = "value"`, with spaces around the `=` allowed, and refuses a version that it cannot read as three numbers with an optional pre-release.
     fn check_curve25519_dalek(lockfile: &str) -> Result<(), String> {
-        for entry in lockfile.split("[[package]]\n").skip(1) {
-            let field = |key: &str| {
-                entry
-                    .lines()
-                    .find_map(|line| line.strip_prefix(&format!("{key} = \""))?.strip_suffix('"'))
-            };
-            if field("name") != Some("curve25519-dalek") {
+        // The name and the version of each package entry, in order.
+        let mut entries: Vec<(Option<&str>, Option<&str>)> = Vec::new();
+        for (index, line) in lockfile.lines().enumerate() {
+            if line == "[[package]]" {
+                entries.push((None, None));
                 continue;
             }
-            let version = field("version").ok_or("an entry of curve25519-dalek has no version")?;
+            if line.trim_start().starts_with('[') {
+                return Err(format!(
+                    "line {} of spikes/mls/Cargo.lock starts a table other than exactly `[[package]]`: `{line}`",
+                    index + 1
+                ));
+            }
+            let (Some(entry), Some((key, value))) = (entries.last_mut(), line.split_once('='))
+            else {
+                continue;
+            };
+            let value = value.trim();
+            let value = value
+                .strip_prefix('"')
+                .and_then(|value| value.strip_suffix('"'))
+                .unwrap_or(value);
+            match key.trim() {
+                "name" => entry.0 = Some(value),
+                "version" => entry.1 = Some(value),
+                _ => {}
+            }
+        }
+        let mut found = false;
+        let mut accepted = false;
+        for (name, version) in entries {
+            if name != Some("curve25519-dalek") {
+                continue;
+            }
+            found = true;
+            let version = version.ok_or("an entry of curve25519-dalek has no version")?;
             if version == "4.1.3" {
+                accepted = true;
                 continue;
             }
             let unreadable = || format!("cannot read the version {version} of curve25519-dalek");
@@ -502,10 +531,16 @@ mod tests {
                 ));
             }
         }
+        if !found {
+            return Err("spikes/mls/Cargo.lock has no curve25519-dalek at all: if that is so, remove the exception for RUSTSEC-2026-0620 from spikes/mls/deny.toml together with this check; otherwise this check has misread the file".to_owned());
+        }
+        if !accepted {
+            return Err("spikes/mls/Cargo.lock no longer has curve25519-dalek 4.1.3, the one version for which the owner accepted RUSTSEC-2026-0620: remove the exception from spikes/mls/deny.toml together with this check".to_owned());
+        }
         Ok(())
     }
 
-    /// The exception for RUSTSEC-2026-0620 covers curve25519-dalek 4.1.3 only, but cargo-deny applies it to every version of the crate: no other affected version may be in the spike's lockfile.
+    /// The exception for RUSTSEC-2026-0620 covers curve25519-dalek 4.1.3 only, but cargo-deny applies it to every version of the crate: 4.1.3 must still be in the spike's lockfile, and no other affected version may be.
     #[test]
     fn the_spikes_curve25519_dalek_is_4_1_3_or_fixed() {
         assert_eq!(check_curve25519_dalek(SPIKE_LOCKFILE), Ok(()));
@@ -539,6 +574,72 @@ mod tests {
         for version in ["5.1.1", "5.2.0-rc.1", "6.0.0"] {
             assert_eq!(check_curve25519_dalek(&with(version)), Ok(()));
         }
+    }
+
+    /// The spike's lockfile with Windows line endings, in the whole file or only on the line that starts the entry of its curve25519-dalek 5, which the check of the first review would have read as part of the entry before it: with 5.0.0 both fail the check, and the whole file with Windows line endings and its own versions passes.
+    #[test]
+    fn refuses_an_affected_curve25519_dalek_behind_windows_line_endings() {
+        let fixed = "[[package]]\nname = \"curve25519-dalek\"\nversion = \"5.1.0\"\n";
+        let windows = |text: &str| text.replace('\n', "\r\n");
+        let affected = edited(
+            SPIKE_LOCKFILE,
+            fixed,
+            "[[package]]\nname = \"curve25519-dalek\"\nversion = \"5.0.0\"\n",
+        );
+        assert!(check_curve25519_dalek(&windows(&affected)).is_err());
+        let one_line = edited(
+            SPIKE_LOCKFILE,
+            fixed,
+            "[[package]]\r\nname = \"curve25519-dalek\"\nversion = \"5.0.0\"\n",
+        );
+        assert!(check_curve25519_dalek(&one_line).is_err());
+        assert_eq!(check_curve25519_dalek(&windows(SPIKE_LOCKFILE)), Ok(()));
+    }
+
+    /// Other spellings of a table header in front of the entry of the spike's curve25519-dalek 5, which would let an entry go unread: each is refused for its header.
+    #[test]
+    fn refuses_a_table_header_other_than_exactly_package() {
+        let fixed = "[[package]]\nname = \"curve25519-dalek\"\nversion = \"5.1.0\"\n";
+        for header in [
+            "[[package]] ",
+            " [[package]]",
+            "[[ package ]]",
+            "[[package]] # x",
+            "[metadata]",
+        ] {
+            let lockfile = edited(
+                SPIKE_LOCKFILE,
+                fixed,
+                &format!("{header}\nname = \"curve25519-dalek\"\nversion = \"5.0.0\"\n"),
+            );
+            let error = check_curve25519_dalek(&lockfile).unwrap_err();
+            assert!(
+                error.contains("starts a table"),
+                "the header {header:?} was refused for another reason: {error}"
+            );
+        }
+    }
+
+    /// Without curve25519-dalek 4.1.3, or without any curve25519-dalek, the check fails: the exception would then have nothing left to cover, or the check would have misread the file.
+    #[test]
+    fn refuses_a_spike_lockfile_without_4_1_3_or_any_curve25519_dalek() {
+        let without_4_1_3 = edited(
+            SPIKE_LOCKFILE,
+            "name = \"curve25519-dalek\"\nversion = \"4.1.3\"\n",
+            "name = \"curve25519-dalek\"\nversion = \"5.1.0\"\n",
+        );
+        let error = check_curve25519_dalek(&without_4_1_3).unwrap_err();
+        assert!(
+            error.contains("no longer has curve25519-dalek 4.1.3"),
+            "{error}"
+        );
+        let without_any = SPIKE_LOCKFILE.replace(
+            "name = \"curve25519-dalek\"\n",
+            "name = \"curve25519-dalek-renamed\"\n",
+        );
+        assert_ne!(without_any, SPIKE_LOCKFILE);
+        let error = check_curve25519_dalek(&without_any).unwrap_err();
+        assert!(error.contains("no curve25519-dalek at all"), "{error}");
     }
 
     /// `text` with the first occurrence of `from` replaced by `to`; fails if `from` does not occur, so that no negative case passes because its edit missed.
