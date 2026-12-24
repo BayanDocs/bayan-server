@@ -1,6 +1,6 @@
 //! Commands for the MLS spike of work package SRV-002 (`spikes/mls`, a Cargo workspace of its own; see its REPORT.md).
 //!
-//! - [`verify_steps`]: the spike's part of `cargo xtask verify` after the server's steps (format, Clippy, tests, documentation, and cargo deny with the spike's own `spikes/mls/deny.toml`, which is the server's `deny.toml`, byte for byte, plus one line, the advisory exception that the owner accepted for the spike only; a test below checks exactly that). The supply-chain checks at the very start of `verify` (exact pins, and the age and checksum of every package version a change adds to its `Cargo.lock`) cover the spike's workspace ([`workspace`]) too: they find it by its `Cargo.lock`.
+//! - [`verify_steps`]: the spike's part of `cargo xtask verify` after the server's steps (format, Clippy, tests, documentation, and cargo deny with the spike's own `spikes/mls/deny.toml`, which is the server's `deny.toml`, byte for byte, plus one line for each advisory exception that the owner accepted for the spike only, none since December 2026; a test below checks exactly that). The supply-chain checks at the very start of `verify` (exact pins, and the age and checksum of every package version a change adds to its `Cargo.lock`) cover the spike's workspace ([`workspace`]) too: they find it by its `Cargo.lock`.
 //! - `mls-spike-wasm [node | chromium]`: the spike's tests in WebAssembly, in Node.js and in headless Chromium.
 //! - `mls-spike-bench <native | node | chromium>`: the measurements of the report.
 //! - `mls-spike-wasm-size`: the size of the WebAssembly a web client would download.
@@ -97,7 +97,7 @@ pub fn verify_steps(root: &Path) -> Result {
         )
         .env("RUSTDOCFLAGS", "-D warnings"),
     )?;
-    // The spike's own policy: the server's, plus one line, the advisory exception that only the spike needs. The server's audit (`cargo xtask verify`) reads the root `deny.toml`, whose list of exceptions is empty.
+    // The spike's own policy: the server's, plus one line for each advisory exception that only the spike needs (none since December 2026). The server's audit (`cargo xtask verify`) reads the root `deny.toml`, whose list of exceptions is empty.
     let config = workspace(root).join("deny.toml");
     for target in DENY_TARGETS {
         step(
@@ -358,14 +358,14 @@ pub fn wasm_size(root: &Path) -> Result {
 
 #[cfg(test)]
 mod tests {
-    /// The advisories that the owner accepted for the MLS spike only, in the order of their lines in `spikes/mls/deny.toml`: RUSTSEC-2026-0387, a timing leak in crypto-bigint 0.5.5, accepted on 2026-10-27 (bayan-server#8), and RUSTSEC-2026-0620, a bug in the AVX-512 backend of curve25519-dalek 4.1.3, accepted on 2026-12-07 (SEC-SERVER). Only the spike reaches either crate.
-    const SPIKE_ADVISORIES: [&str; 2] = ["RUSTSEC-2026-0387", "RUSTSEC-2026-0620"];
+    /// The advisories that the owner accepted for the MLS spike only, in the order of their lines in `spikes/mls/deny.toml`: none. The spike had two, RUSTSEC-2026-0387 (a timing leak in crypto-bigint 0.5.5, accepted on 2026-10-27, bayan-server#8) and RUSTSEC-2026-0620 (a bug in the AVX-512 backend of curve25519-dalek 4.1.3, accepted on 2026-12-07, SEC-SERVER); December 2026's dependency session (DEP-2026-12) moved the spike to OpenMLS 0.10, whose crypto provider and credential crates need neither crate version, and removed both. So `spikes/mls/deny.toml` is the root `deny.toml`, byte for byte. A new exception needs the owner's acceptance, and changes this list, the spike's file, the comment both files share, `AGENTS.md`, `spikes/README.md` and the tests below that expect none, in one reviewed pull request.
+    const SPIKE_ADVISORIES: [&str; 0] = [];
 
     /// The server's policy (the root `deny.toml`) and the spike's (`spikes/mls/deny.toml`), as checked out.
     const SERVER_POLICY: &str = include_str!("../../deny.toml");
     const SPIKE_POLICY: &str = include_str!("../../spikes/mls/deny.toml");
 
-    /// Checks that `spike` is `server` byte for byte, except for exactly one added line for each of `SPIKE_ADVISORIES`, in that order and one after the other, inside the `ignore` list of `[advisories]` (after its line `ignore = [` and before the line `]` that closes it), and that each of these lines is exactly `  { id = "<advisory>", reason = "…" },` with a reason that contains no `"` and no `\`, so that each line holds its one exception and nothing else: no further exception, as a table or a bare string, and no other key. Also checks that the `ignore` list of `server` is empty, its line `ignore = [` directly followed by the line `]`, so that the server's own audit has no advisory exception, whatever an entry there would hold and however it would write an ID (a TOML escape such as `\u0030` writes the same ID with other characters). The server keeps no advisory exception of its own: one that a future security alert needs changes this check in a reviewed pull request, together with the owner's acceptance, and so does a further exception for the spike. It reads both files line by line, so it also refuses `'''` and `"""`, which open and close multi-line strings, on every line of `server` that is not a comment: a multi-line string could hide a fake `ignore = [` and `]` while a real list follows. Its job is narrow: keep the spike's exceptions out of the server's audit, and keep the two files in step. It does not judge the policy that both files share: a setting in both, such as a crate excluded from the graph, changes what both audits see, and the security review that CODEOWNERS requires for every change to either file is where such a weakening is caught.
+    /// Checks that `spike` is `server` byte for byte, except for exactly one added line for each of `SPIKE_ADVISORIES`, in that order and one after the other, inside the `ignore` list of `[advisories]` (after its line `ignore = [` and before the line `]` that closes it), and that each of these lines is exactly `  { id = "<advisory>", reason = "…" },` with a reason that contains no `"` and no `\`, so that each line holds its one exception and nothing else: no further exception, as a table or a bare string, and no other key. With no advisory in `SPIKE_ADVISORIES`, as today, the two files must be equal, byte for byte. Also checks that the `ignore` list of `server` is empty, its line `ignore = [` directly followed by the line `]`, so that the server's own audit has no advisory exception, whatever an entry there would hold and however it would write an ID (a TOML escape such as `\u0030` writes the same ID with other characters). The server keeps no advisory exception of its own: one that a future security alert needs changes this check in a reviewed pull request, together with the owner's acceptance, and so does a further exception for the spike. It reads both files line by line, so it also refuses `'''` and `"""`, which open and close multi-line strings, on every line of `server` that is not a comment: a multi-line string could hide a fake `ignore = [` and `]` while a real list follows. Its job is narrow: keep the spike's exceptions out of the server's audit, and keep the two files in step. It does not judge the policy that both files share: a setting in both, such as a crate excluded from the graph, changes what both audits see, and the security review that CODEOWNERS requires for every change to either file is where such a weakening is caught.
     fn check_spike_policy(server: &str, spike: &str) -> Result<(), String> {
         let server_lines: Vec<&str> = server.split_inclusive('\n').collect();
         let spike_lines: Vec<&str> = spike.split_inclusive('\n').collect();
@@ -378,26 +378,7 @@ mod tests {
                 index + 1
             ));
         }
-        let count = SPIKE_ADVISORIES.len();
-        if spike_lines.len() != server_lines.len() + count {
-            return Err(format!(
-                "spikes/mls/deny.toml has {} lines and the root deny.toml {}; it must have exactly {count} lines more, one for each of the spike's advisory exceptions",
-                spike_lines.len(),
-                server_lines.len()
-            ));
-        }
-        // The first line that differs is the first added one; the added lines follow one another, and every line after them must equal the root file's line before them.
-        let added = server_lines
-            .iter()
-            .zip(&spike_lines)
-            .position(|(server_line, spike_line)| server_line != spike_line)
-            .unwrap_or(server_lines.len());
-        if spike_lines[added + count..] != server_lines[added..] {
-            return Err(format!(
-                "spikes/mls/deny.toml differs from the root deny.toml in more than its {count} added lines, one after the other"
-            ));
-        }
-        // The added lines must lie inside the `ignore` list of `[advisories]`, as the root file lays it out.
+        // The `ignore` list of `[advisories]`, as the root file lays it out.
         let line_is = |line: &str, text: &str| line.trim_end_matches(['\n', '\r']) == text;
         let advisories = server_lines
             .iter()
@@ -429,11 +410,26 @@ mod tests {
                     .to_owned(),
             );
         }
-        if added != close {
+        // The spike's file is the root's, with one line for each of `SPIKE_ADVISORIES` added where the root's list closes (none today, so the two files must be equal); every other line must be the root file's.
+        let count = SPIKE_ADVISORIES.len();
+        if spike_lines.len() != server_lines.len() + count {
             return Err(format!(
-                "the lines that spikes/mls/deny.toml adds (from line {}) are not inside the `ignore` list of [advisories]",
-                added + 1
+                "spikes/mls/deny.toml has {} lines and the root deny.toml {}; it must have exactly {count} lines more, one for each of the spike's advisory exceptions",
+                spike_lines.len(),
+                server_lines.len()
             ));
+        }
+        let added = close;
+        if spike_lines[..added] != server_lines[..added]
+            || spike_lines[added + count..] != server_lines[added..]
+        {
+            return Err(if count == 0 {
+                "spikes/mls/deny.toml differs from the root deny.toml: the spike has no advisory exception of its own, so the two files must be equal, byte for byte".to_owned()
+            } else {
+                format!(
+                    "spikes/mls/deny.toml differs from the root deny.toml in more than its {count} added lines, one after the other inside the `ignore` list of [advisories]"
+                )
+            });
         }
         // Each added line holds exactly its one exception, in the order of `SPIKE_ADVISORIES`.
         for (offset, advisory) in SPIKE_ADVISORIES.iter().enumerate() {
@@ -465,21 +461,16 @@ mod tests {
     /// The MLS spike's lockfile, as checked out.
     const SPIKE_LOCKFILE: &str = include_str!("../../spikes/mls/Cargo.lock");
 
-    /// Checks the curve25519-dalek entries of `lockfile`: 4.1.3, the one version for which the owner accepted RUSTSEC-2026-0620 in the spike, must still be there, and every other one must be 5.1.0 or later, which fix the advisory. cargo-deny ignores an advisory by its ID, whatever version it finds it in, so the exception in `spikes/mls/deny.toml` would also hide any other affected version (1.1.0 to 5.0.0, and the pre-releases of 5.1.0) that came back into the spike's lockfile: this check refuses them instead. Once 4.1.3 is gone, the exception must go too, so the check fails then, with a message of its own when it finds no curve25519-dalek at all, which could also mean that it read the file wrongly.
+    /// Checks the curve25519-dalek entries of `lockfile`: every one must be 5.1.0 or later, which fix RUSTSEC-2026-0620. Until December 2026 the spike had an exception for that advisory, accepted for curve25519-dalek 4.1.3 only, and this check let 4.1.3 through; OpenMLS 0.10 took 4.1.3 out of the spike's lockfile, and the exception went with it. cargo deny now fails on an affected version in the dependency graph that it checks for each build target, but not on one that only the lockfile holds (Cargo also resolves the optional dependencies that a feature names only weakly, which no build compiles; see `spikes/mls/Cargo.toml`), so this check reads the whole lockfile and refuses every affected version (1.1.0 to 5.0.0, and the pre-releases of 5.1.0), 4.1.3 included. It also fails when it finds no curve25519-dalek at all, which could mean that it read the file wrongly: if the spike no longer needs the crate, a reviewed pull request may remove this check.
     ///
     /// It reads the file with [`lockfile_packages`], which accepts only the layout Cargo writes and refuses every other line, so that no other spelling of an entry can hide it from this check, whatever the gate's other checks read.
     fn check_curve25519_dalek(lockfile: &str) -> Result<(), String> {
         let mut found = false;
-        let mut accepted = false;
         for (name, version) in lockfile_packages(lockfile)? {
             if name != "curve25519-dalek" {
                 continue;
             }
             found = true;
-            if version == "4.1.3" {
-                accepted = true;
-                continue;
-            }
             let unreadable = || format!("cannot read the version {version} of curve25519-dalek");
             let (release, pre_release) = match version.split_once('-') {
                 Some((release, pre_release)) => (release, Some(pre_release)),
@@ -498,15 +489,12 @@ mod tests {
                 || ((major, minor, patch) == (5, 1, 0) && pre_release.is_none());
             if !fixed {
                 return Err(format!(
-                    "spikes/mls/Cargo.lock has curve25519-dalek {version}, which RUSTSEC-2026-0620 affects: the spike's exception was accepted for 4.1.3 only, but cargo-deny would ignore the advisory for this version too; move it to 5.1.0 or later"
+                    "spikes/mls/Cargo.lock has curve25519-dalek {version}, which RUSTSEC-2026-0620 affects, and the spike has no exception for it; move it to 5.1.0 or later"
                 ));
             }
         }
         if !found {
-            return Err("spikes/mls/Cargo.lock has no curve25519-dalek at all: if that is so, remove the exception for RUSTSEC-2026-0620 from spikes/mls/deny.toml together with this check; otherwise this check has misread the file".to_owned());
-        }
-        if !accepted {
-            return Err("spikes/mls/Cargo.lock no longer has curve25519-dalek 4.1.3, the one version for which the owner accepted RUSTSEC-2026-0620: remove the exception from spikes/mls/deny.toml together with this check".to_owned());
+            return Err("spikes/mls/Cargo.lock has no curve25519-dalek at all: if that is so, this check has nothing left to guard, and a reviewed pull request may remove it; otherwise this check has misread the file".to_owned());
         }
         Ok(())
     }
@@ -655,15 +643,15 @@ mod tests {
         Some(inner)
     }
 
-    /// The exception for RUSTSEC-2026-0620 covers curve25519-dalek 4.1.3 only, but cargo-deny applies it to every version of the crate: 4.1.3 must still be in the spike's lockfile, and no other affected version may be.
+    /// The spike has no exception for RUSTSEC-2026-0620 any more: every curve25519-dalek in its lockfile must be a fixed version.
     #[test]
-    fn the_spikes_curve25519_dalek_is_4_1_3_or_fixed() {
+    fn the_spikes_curve25519_dalek_is_fixed() {
         assert_eq!(check_curve25519_dalek(SPIKE_LOCKFILE), Ok(()));
     }
 
-    /// The spike's lockfile with its curve25519-dalek 5.1.0 replaced by other versions: the affected ones and an unreadable one fail the check, the fixed ones pass.
+    /// The spike's lockfile with its curve25519-dalek 5.1.0 replaced by other versions: the affected ones, 4.1.3 among them, and an unreadable one fail the check, the fixed ones pass.
     #[test]
-    fn refuses_another_affected_curve25519_dalek() {
+    fn refuses_an_affected_curve25519_dalek() {
         let fixed = "name = \"curve25519-dalek\"\nversion = \"5.1.0\"\n";
         let with = |version: &str| {
             edited(
@@ -673,6 +661,7 @@ mod tests {
             )
         };
         for version in [
+            "4.1.3",
             "5.0.0",
             "5.1.0-rc.1",
             "4.1.2",
@@ -786,19 +775,27 @@ mod tests {
         }
     }
 
-    /// Without curve25519-dalek 4.1.3, or without any curve25519-dalek, the check fails: the exception would then have nothing left to cover, or the check would have misread the file.
+    /// curve25519-dalek 4.1.3, for which the spike had its exception until December 2026, back in the lockfile as an entry of its own next to the fixed 5.1.0, as it was then: refused, because the exception is gone.
     #[test]
-    fn refuses_a_spike_lockfile_without_4_1_3_or_any_curve25519_dalek() {
-        let without_4_1_3 = edited(
+    fn refuses_curve25519_dalek_4_1_3_back_next_to_a_fixed_one() {
+        let fixed = "[[package]]\nname = \"curve25519-dalek\"\nversion = \"5.1.0\"\n";
+        let lockfile = edited(
             SPIKE_LOCKFILE,
-            "name = \"curve25519-dalek\"\nversion = \"4.1.3\"\n",
-            "name = \"curve25519-dalek\"\nversion = \"5.1.0\"\n",
+            fixed,
+            &format!(
+                "[[package]]\nname = \"curve25519-dalek\"\nversion = \"4.1.3\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n\n{fixed}"
+            ),
         );
-        let error = check_curve25519_dalek(&without_4_1_3).unwrap_err();
+        let error = check_curve25519_dalek(&lockfile).unwrap_err();
         assert!(
-            error.contains("no longer has curve25519-dalek 4.1.3"),
+            error.contains("curve25519-dalek 4.1.3, which RUSTSEC-2026-0620 affects"),
             "{error}"
         );
+    }
+
+    /// Without any curve25519-dalek the check fails: it would then have nothing left to guard, or it would have misread the file.
+    #[test]
+    fn refuses_a_spike_lockfile_without_any_curve25519_dalek() {
         let without_any = SPIKE_LOCKFILE.replace(
             "name = \"curve25519-dalek\"\n",
             "name = \"curve25519-dalek-renamed\"\n",
@@ -830,11 +827,23 @@ mod tests {
             .collect()
     }
 
-    /// The last exception's line, which the line `]` that closes the list follows.
-    fn last_exception_line() -> &'static str {
-        exception_lines()
-            .pop()
-            .expect("the spike has at least one exception")
+    /// The spike's `ignore` list as it stands, from its line `ignore = [` to the line `]` that closes it, with the lines of its exceptions between them: none today, so `ignore = [` followed directly by `]`.
+    fn spike_list() -> String {
+        let list = format!("ignore = [\n{}]\n", exception_lines().concat());
+        assert!(
+            SPIKE_POLICY.contains(&list),
+            "spikes/mls/deny.toml has no list {list:?}"
+        );
+        list
+    }
+
+    /// The spike's list with `entry` added as the last line before the `]` that closes it.
+    fn spike_list_with(entry: &str) -> String {
+        let list = spike_list();
+        let head = list
+            .strip_suffix("]\n")
+            .expect("the list ends with the line `]`");
+        format!("{head}{entry}]\n")
     }
 
     /// Asserts that the spike's policy, edited as given, fails the check.
@@ -846,95 +855,64 @@ mod tests {
         );
     }
 
+    /// The spike has no advisory exception of its own since December 2026 (`SPIKE_ADVISORIES` is empty), so its policy is the server's, byte for byte. A new exception, which needs the owner's acceptance, changes this test with the list.
     #[test]
-    fn refuses_a_further_exception_as_a_bare_string() {
-        for line in exception_lines() {
-            // On a line of its own, and on an exception's own line; cargo-deny applies both.
-            refused(line, &format!("{line}  \"RUSTSEC-2026-9999\",\n"));
-            refused(line, &line.replace(" },\n", " }, \"RUSTSEC-2026-9999\",\n"));
-        }
+    fn the_spike_policy_has_no_advisory_exception() {
+        assert!(SPIKE_ADVISORIES.is_empty());
+        assert_eq!(SPIKE_POLICY, SERVER_POLICY);
     }
 
+    /// Exceptions added to the spike's list, each as its last entry: the two that the spike had until December 2026, another as a table and as a bare string, one whose ID is written with a TOML escape (which TOML, and so cargo-deny, reads as RUSTSEC-2026-0387), and one whose reason ends its string to add further keys. Each is refused.
     #[test]
-    fn refuses_a_further_table_on_an_exceptions_line() {
-        for line in exception_lines() {
-            refused(
-                line,
-                &line.replace(
-                    " },\n",
-                    " }, { id = \"RUSTSEC-2026-9999\", reason = \"another\" },\n",
-                ),
-            );
+    fn refuses_an_exception_in_the_spikes_list() {
+        let entries = [
+            "  { id = \"RUSTSEC-2026-0387\", reason = \"crypto-bigint 0.5.5\" },\n",
+            "  { id = \"RUSTSEC-2026-0620\", reason = \"curve25519-dalek 4.1.3\" },\n",
+            "  { id = \"RUSTSEC-2026-9999\", reason = \"another\" },\n",
+            "  \"RUSTSEC-2026-9999\",\n",
+            concat!(
+                r#"  { id = "RUSTSEC-2026-\u0030387", reason = "escaped" },"#,
+                "\n"
+            ),
+            "  { id = \"RUSTSEC-2026-9999\", reason = \"a\", db-urls = [\"x\"], note = \"b\" },\n",
+        ];
+        for entry in entries {
+            refused(&spike_list(), &spike_list_with(entry));
         }
-    }
-
-    #[test]
-    fn refuses_a_missing_exception_or_another_order() {
-        let lines = exception_lines();
-        for line in &lines {
-            refused(line, "");
-        }
-        let all = lines.concat();
-        let reversed: String = lines.iter().rev().copied().collect();
-        assert_ne!(all, reversed, "the spike has at least two exceptions");
-        refused(&all, &reversed);
-    }
-
-    #[test]
-    fn refuses_an_added_key_in_advisories_or_anywhere_else() {
-        refused(
-            "unsound = \"all\"\n",
-            "unsound = \"all\"\ndb-urls = [\"https://example.invalid/advisory-db\"]\n",
-        );
-        refused(
-            "[licenses]\n",
-            "[licenses]\nexceptions = [{ crate = \"x\", allow = [\"GPL-3.0\"] }]\n",
-        );
-        refused("[bans]\n", "[bans]\nskip = [\"cc\"]\n");
     }
 
     #[test]
     fn refuses_the_list_closed_differently() {
-        let line = last_exception_line();
-        let closed = format!("{line}]\n");
+        let list = spike_list();
+        let head = list
+            .strip_suffix("]\n")
+            .expect("the list ends with the line `]`");
         // A trailing space after `]`, then a key before a later `]`, as the security review found.
         refused(
-            &closed,
-            &format!("{line}] \ndb-urls = [\"https://example.invalid/advisory-db\"\n]\n"),
+            &list,
+            &format!("{head}] \ndb-urls = [\"https://example.invalid/advisory-db\"\n]\n"),
         );
-        // The list closed on the last exception's own line.
-        refused(&closed, &line.replace(" },\n", " } ]\n"));
-    }
-
-    #[test]
-    fn refuses_a_reason_that_could_end_its_string_or_escape() {
-        for line in exception_lines() {
-            refused(
-                line,
-                &line.replace(
-                    "reason = \"",
-                    "reason = \"a\", db-urls = [\"x\"], note = \"",
-                ),
-            );
-            refused(line, &line.replace("reason = \"", "reason = \"a \\u0022 "));
-        }
+        // An exception on the line that closes the list.
+        refused(&list, &format!("{head}  \"RUSTSEC-2026-9999\" ]\n"));
+        // The whole list on one line, with an exception.
+        refused(&list, "ignore = [\"RUSTSEC-2026-9999\"]\n");
     }
 
     #[test]
     fn refuses_an_exception_outside_the_ignore_list() {
-        for line in exception_lines() {
-            // The exception moved above the list: an added line is outside it.
-            let moved = edited(SPIKE_POLICY, line, "");
-            let moved = edited(&moved, "ignore = [\n", &format!("{line}ignore = [\n"));
-            assert!(check_spike_policy(SERVER_POLICY, &moved).is_err());
-        }
+        let exception = "  { id = \"RUSTSEC-2026-9999\", reason = \"another\" },\n";
+        // Above the list, in [advisories].
+        refused("ignore = [\n", &format!("{exception}ignore = [\n"));
+        // After the list.
+        let list = spike_list();
+        refused(&list, &format!("{list}{exception}"));
     }
 
     /// An entry in the server's own list, added to both files so that the spike's file is still the root's plus its lines: each is refused, and for that reason, however the entry writes its ID.
     #[test]
     fn refuses_any_entry_in_the_servers_own_list() {
         let mut entries = vec![
-            // The spike's first advisory with a TOML Unicode escape for the first 0 of 0387, which TOML, and so cargo-deny, reads as the same ID.
+            // RUSTSEC-2026-0387 with a TOML Unicode escape for the first 0 of 0387, which TOML, and so cargo-deny, reads as the same ID.
             concat!(
                 r#"  { id = "RUSTSEC-2026-\u0030387", reason = "escaped" },"#,
                 "\n"
@@ -942,8 +920,11 @@ mod tests {
             // Another advisory, as a bare string and as a table.
             "  \"RUSTSEC-2026-9999\",\n",
             "  { id = \"RUSTSEC-2026-9999\", reason = \"another\" },\n",
+            // The two exceptions that the spike had until December 2026.
+            "  { id = \"RUSTSEC-2026-0387\", reason = \"crypto-bigint 0.5.5\" },\n",
+            "  { id = \"RUSTSEC-2026-0620\", reason = \"curve25519-dalek 4.1.3\" },\n",
         ];
-        // The spike's own exceptions, in the server's list too.
+        // The spike's own exceptions, if it has any, in the server's list too.
         entries.extend(exception_lines());
         for entry in entries {
             let server = edited(
@@ -964,6 +945,19 @@ mod tests {
                 "an entry {entry:?} in both lists was refused for another reason: {error}"
             );
         }
+    }
+
+    #[test]
+    fn refuses_an_added_key_in_advisories_or_anywhere_else() {
+        refused(
+            "unsound = \"all\"\n",
+            "unsound = \"all\"\ndb-urls = [\"https://example.invalid/advisory-db\"]\n",
+        );
+        refused(
+            "[licenses]\n",
+            "[licenses]\nexceptions = [{ crate = \"x\", allow = [\"GPL-3.0\"] }]\n",
+        );
+        refused("[bans]\n", "[bans]\nskip = [\"cc\"]\n");
     }
 
     /// The third review's construct, in both files so that the spike's file is still the root's plus its lines: under `[advisories]`, a `db-path` written as a multi-line literal string whose text is a fake empty list, followed by a real one-line list that ignores the spike's first advisory. cargo-deny 0.21.0 accepts such a file and honours the real list; the check refuses it, and for that reason.

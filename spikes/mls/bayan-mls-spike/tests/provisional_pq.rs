@@ -1,4 +1,4 @@
-//! The flows with the PROVISIONAL hybrid post-quantum suite (draft-ietf-mls-pq-ciphersuites, ML-KEM-768 + X25519, code point 0x004F). Measurement only: groups with it are never persisted (see tests/persistence.rs).
+//! The flows with the PROVISIONAL hybrid post-quantum suite (draft-ietf-mls-pq-ciphersuites, ML-KEM-768 + X25519, code point 0x0010). Measurement only: groups with it are never persisted (see tests/persistence.rs).
 
 #![cfg(feature = "provisional-pq")]
 
