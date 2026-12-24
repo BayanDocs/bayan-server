@@ -38,8 +38,8 @@ services:
 
   postgres:
     profiles: [postgres]
-    # postgres:18.7-trixie, created 2026-11-12T20:53Z and pushed to Docker Hub at 22:18Z; pinned once 24 hours old. Pinned by digest; updated in the monthly dependency session.
-    image: docker.io/library/postgres:18.7-trixie@sha256:9f4fd4aa918f52ae3d6f3b687f1de90d8f867cd4d520021545a9a50c120eae3b
+    # postgres:18.7-trixie, as Docker rebuilt it: created 2026-12-19T02:30Z and pushed to Docker Hub at 10:10Z. Pinned by digest; updated in the monthly dependency session.
+    image: docker.io/library/postgres:18.7-trixie@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
     environment:
       POSTGRES_USER: bayan
       POSTGRES_DB: bayan
