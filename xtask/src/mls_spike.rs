@@ -467,44 +467,15 @@ mod tests {
 
     /// Checks the curve25519-dalek entries of `lockfile`: 4.1.3, the one version for which the owner accepted RUSTSEC-2026-0620 in the spike, must still be there, and every other one must be 5.1.0 or later, which fix the advisory. cargo-deny ignores an advisory by its ID, whatever version it finds it in, so the exception in `spikes/mls/deny.toml` would also hide any other affected version (1.1.0 to 5.0.0, and the pre-releases of 5.1.0) that came back into the spike's lockfile: this check refuses them instead. Once 4.1.3 is gone, the exception must go too, so the check fails then, with a message of its own when it finds no curve25519-dalek at all, which could also mean that it read the file wrongly.
     ///
-    /// It reads the file line by line, as `str::lines` splits it (at each line feed, without a carriage return before it), so that a line ending in a carriage return and a line feed cannot hide an entry: every line that is exactly `[[package]]` starts a package entry, and any other line that starts a table (its first character after spaces and tabs is `[`) is refused, because Cargo writes no other table into the spike's lockfile, and an entry behind another spelling of `[[package]]` would otherwise go unread. In an entry, it reads `name` and `version` as `key = "value"`, with spaces around the `=` allowed, and refuses a version that it cannot read as three numbers with an optional pre-release.
+    /// It reads the file with [`lockfile_packages`], which accepts only the layout Cargo writes and refuses every other line, so that no other spelling of an entry can hide it from this check, whatever the gate's other checks read.
     fn check_curve25519_dalek(lockfile: &str) -> Result<(), String> {
-        // The name and the version of each package entry, in order.
-        let mut entries: Vec<(Option<&str>, Option<&str>)> = Vec::new();
-        for (index, line) in lockfile.lines().enumerate() {
-            if line == "[[package]]" {
-                entries.push((None, None));
-                continue;
-            }
-            if line.trim_start().starts_with('[') {
-                return Err(format!(
-                    "line {} of spikes/mls/Cargo.lock starts a table other than exactly `[[package]]`: `{line}`",
-                    index + 1
-                ));
-            }
-            let (Some(entry), Some((key, value))) = (entries.last_mut(), line.split_once('='))
-            else {
-                continue;
-            };
-            let value = value.trim();
-            let value = value
-                .strip_prefix('"')
-                .and_then(|value| value.strip_suffix('"'))
-                .unwrap_or(value);
-            match key.trim() {
-                "name" => entry.0 = Some(value),
-                "version" => entry.1 = Some(value),
-                _ => {}
-            }
-        }
         let mut found = false;
         let mut accepted = false;
-        for (name, version) in entries {
-            if name != Some("curve25519-dalek") {
+        for (name, version) in lockfile_packages(lockfile)? {
+            if name != "curve25519-dalek" {
                 continue;
             }
             found = true;
-            let version = version.ok_or("an entry of curve25519-dalek has no version")?;
             if version == "4.1.3" {
                 accepted = true;
                 continue;
@@ -538,6 +509,150 @@ mod tests {
             return Err("spikes/mls/Cargo.lock no longer has curve25519-dalek 4.1.3, the one version for which the owner accepted RUSTSEC-2026-0620: remove the exception from spikes/mls/deny.toml together with this check".to_owned());
         }
         Ok(())
+    }
+
+    /// The name and the version of each `[[package]]` entry of the spike's lockfile, in order, read with the rules of the age check's reader (`parse` in `xtask/src/supply_chain/cargo_lock.rs`). This module cannot call that reader: it is private to `supply_chain/`, whose code bayan-core shares and which stays as it is, so change this reader together with it.
+    ///
+    /// Cargo writes the file in one layout but reads it as TOML, which can write the same entry in many other ways: a literal string such as `'curve25519-dalek'`, an escape in a string, a quoted key such as `"name"`, a comment after a value, other spacing, or another spelling of a table header. A reader that skipped what it does not understand could miss an entry that Cargo reads, so this one accepts exactly the layout Cargo writes, line by line as `str::lines` splits the file (Windows line endings included), and refuses anything else:
+    ///
+    /// - comment lines at the top, then `version = 3` or `version = 4`;
+    /// - `[[package]]` lines, each followed by its entry's `name`, `version`, `source` and `checksum` as `key = "text"` lines, where the text is printable ASCII without `"` or a backslash, and by `dependencies = [`, one ` "…",` line per dependency and `]`;
+    /// - blank lines between them.
+    ///
+    /// Every entry must have exactly one name and one version.
+    fn lockfile_packages(lockfile: &str) -> Result<Vec<(&str, &str)>, String> {
+        let mut packages = Vec::new();
+        // The entry being read, or `None` before the first.
+        let mut current: Option<LockfileEntry<'_>> = None;
+        let mut in_list = false;
+        let mut format_version = false;
+        for (index, line) in lockfile.lines().enumerate() {
+            let number = index + 1;
+            let unexpected = || {
+                format!(
+                    "line {number} of spikes/mls/Cargo.lock, `{line}`, is not part of the layout Cargo writes, so this check cannot be sure how Cargo reads it"
+                )
+            };
+            if !line.bytes().all(|byte| (b' '..=b'~').contains(&byte)) {
+                return Err(format!(
+                    "line {number} of spikes/mls/Cargo.lock has a tab or a character outside printable ASCII"
+                ));
+            }
+            if in_list {
+                if line == "]" {
+                    in_list = false;
+                } else if line
+                    .strip_prefix(' ')
+                    .and_then(|item| item.strip_suffix(','))
+                    .and_then(cargo_string)
+                    .is_none()
+                {
+                    return Err(unexpected());
+                }
+                continue;
+            }
+            if line.is_empty() {
+                continue;
+            }
+            if line.starts_with('#') {
+                // Cargo's own comment comes first; a comment anywhere else is not Cargo's.
+                if format_version || current.is_some() {
+                    return Err(unexpected());
+                }
+                continue;
+            }
+            if line == "[[package]]" {
+                if !format_version {
+                    return Err(format!(
+                        "line {number} of spikes/mls/Cargo.lock starts a [[package]] before the `version = …` line"
+                    ));
+                }
+                if let Some(entry) = current.take() {
+                    packages.push(entry.finish()?);
+                }
+                current = Some(LockfileEntry {
+                    line: number,
+                    ..LockfileEntry::default()
+                });
+                continue;
+            }
+            let (key, value) = line.split_once(" = ").ok_or_else(unexpected)?;
+            let Some(entry) = current.as_mut() else {
+                // Before the first entry, only the format version.
+                if key == "version" && !format_version && matches!(value, "3" | "4") {
+                    format_version = true;
+                    continue;
+                }
+                return Err(unexpected());
+            };
+            match key {
+                "dependencies" if value == "[" && !entry.dependencies => {
+                    entry.dependencies = true;
+                    in_list = true;
+                }
+                "name" | "version" | "source" | "checksum" => {
+                    let value = cargo_string(value).ok_or_else(unexpected)?;
+                    let slot = match key {
+                        "name" => &mut entry.name,
+                        "version" => &mut entry.version,
+                        "source" => &mut entry.source,
+                        _ => &mut entry.checksum,
+                    };
+                    if slot.replace(value).is_some() {
+                        return Err(format!(
+                            "line {number} of spikes/mls/Cargo.lock: `{key}` appears twice in one [[package]]"
+                        ));
+                    }
+                }
+                _ => return Err(unexpected()),
+            }
+        }
+        if in_list {
+            return Err("spikes/mls/Cargo.lock ends inside a list".to_owned());
+        }
+        if !format_version {
+            return Err(
+                "spikes/mls/Cargo.lock has no `version = 3` or `version = 4` line".to_owned(),
+            );
+        }
+        if let Some(entry) = current {
+            packages.push(entry.finish()?);
+        }
+        Ok(packages)
+    }
+
+    /// The fields of one `[[package]]` entry while [`lockfile_packages`] reads it.
+    #[derive(Default)]
+    struct LockfileEntry<'a> {
+        /// The line of its `[[package]]`.
+        line: usize,
+        name: Option<&'a str>,
+        version: Option<&'a str>,
+        source: Option<&'a str>,
+        checksum: Option<&'a str>,
+        dependencies: bool,
+    }
+
+    impl<'a> LockfileEntry<'a> {
+        /// Its name and its version, or an error if it lacks either.
+        fn finish(self) -> Result<(&'a str, &'a str), String> {
+            match (self.name, self.version) {
+                (Some(name), Some(version)) => Ok((name, version)),
+                _ => Err(format!(
+                    "line {} of spikes/mls/Cargo.lock starts a [[package]] without a name or a version",
+                    self.line
+                )),
+            }
+        }
+    }
+
+    /// The contents of a string as Cargo writes it (`"…"`, printable ASCII without `"` or a backslash), or `None` for anything else.
+    fn cargo_string(value: &str) -> Option<&str> {
+        let inner = value.strip_prefix('"')?.strip_suffix('"')?;
+        if inner.contains(['"', '\\']) {
+            return None;
+        }
+        Some(inner)
     }
 
     /// The exception for RUSTSEC-2026-0620 covers curve25519-dalek 4.1.3 only, but cargo-deny applies it to every version of the crate: 4.1.3 must still be in the spike's lockfile, and no other affected version may be.
@@ -596,7 +711,7 @@ mod tests {
         assert_eq!(check_curve25519_dalek(&windows(SPIKE_LOCKFILE)), Ok(()));
     }
 
-    /// Other spellings of a table header in front of the entry of the spike's curve25519-dalek 5, which would let an entry go unread: each is refused for its header.
+    /// Other spellings of a table header in front of the entry of the spike's curve25519-dalek 5, which would let an entry go unread: each is refused as a line outside Cargo's layout.
     #[test]
     fn refuses_a_table_header_other_than_exactly_package() {
         let fixed = "[[package]]\nname = \"curve25519-dalek\"\nversion = \"5.1.0\"\n";
@@ -614,8 +729,59 @@ mod tests {
             );
             let error = check_curve25519_dalek(&lockfile).unwrap_err();
             assert!(
-                error.contains("starts a table"),
+                error.contains("is not part of the layout Cargo writes"),
                 "the header {header:?} was refused for another reason: {error}"
+            );
+        }
+    }
+
+    /// Four spellings of a name that Cargo does not write but reads as TOML, each given to the entry of the spike's curve25519-dalek 5 together with 5.0.0, an affected version: a literal string, a comment after the value, an escape of the hyphen, and a quoted key. Cargo builds such a file with `--locked`, and a check that skipped lines it does not understand would miss the entry; each is refused as a line outside Cargo's layout, without relying on any other check that reads the file.
+    #[test]
+    fn refuses_a_curve25519_dalek_spelled_as_cargo_does_not_write() {
+        let fixed = "name = \"curve25519-dalek\"\nversion = \"5.1.0\"\n";
+        let backslash = '\\';
+        for name in [
+            "name = 'curve25519-dalek'".to_owned(),
+            "name = \"curve25519-dalek\" # x".to_owned(),
+            format!("name = \"curve25519{backslash}u002ddalek\""),
+            "\"name\" = \"curve25519-dalek\"".to_owned(),
+        ] {
+            let lockfile = edited(
+                SPIKE_LOCKFILE,
+                fixed,
+                &format!("{name}\nversion = \"5.0.0\"\n"),
+            );
+            let error = check_curve25519_dalek(&lockfile).unwrap_err();
+            assert!(
+                error.contains("is not part of the layout Cargo writes"),
+                "the name line {name:?} was refused for another reason: {error}"
+            );
+        }
+    }
+
+    /// The entry of the spike's curve25519-dalek 5 with two names, two versions, no version or no name, with 5.0.0 where it has a version: Cargo writes none of these, and the check could not be sure which name and version count, so each is refused.
+    #[test]
+    fn refuses_an_entry_without_exactly_one_name_and_one_version() {
+        let fixed = "name = \"curve25519-dalek\"\nversion = \"5.1.0\"\n";
+        for (entry, problem) in [
+            (
+                "name = \"curve25519-dalek\"\nname = \"curve25519-dalek\"\nversion = \"5.0.0\"\n",
+                "`name` appears twice",
+            ),
+            (
+                "name = \"curve25519-dalek\"\nversion = \"5.1.0\"\nversion = \"5.0.0\"\n",
+                "`version` appears twice",
+            ),
+            (
+                "name = \"curve25519-dalek\"\n",
+                "without a name or a version",
+            ),
+            ("version = \"5.0.0\"\n", "without a name or a version"),
+        ] {
+            let error = check_curve25519_dalek(&edited(SPIKE_LOCKFILE, fixed, entry)).unwrap_err();
+            assert!(
+                error.contains(problem),
+                "the entry {entry:?} was refused for another reason: {error}"
             );
         }
     }
