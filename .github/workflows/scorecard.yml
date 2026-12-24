@@ -1,6 +1,6 @@
 # Runs OpenSSF Scorecard (https://scorecard.dev) on this repository every week and after every push to main, and uploads its findings to GitHub code scanning (work package X-002). Scorecard rates a repository's security practices from 0 to 10 per check (pinned dependencies, token permissions, branch protection, code review, static analysis and more), and an aggregate score. The job summary of each run shows every check's score; the alerts appear under Security → Code scanning. The results are information, not a gate: a low score fails nothing.
 # Scorecard runs as its command-line program, pinned by version and checked against the SHA-256 that its release publishes, not through the ossf/scorecard-action action: that action runs a container image that it names only by a tag (ghcr.io/ossf/scorecard-action:v2.5.0), which can be moved to different code, so pinning the action's commit would not pin what runs. This way no third-party action runs here at all. (Publishing results to the public Scorecard API, for a badge, needs that action and is not done.)
-# Two jobs, so that Scorecard, which is third-party code, never holds a token that can write: the first runs it with a read-only token, and the second, which runs only GitHub's own actions, uploads the results to code scanning.
+# Two jobs, so that Scorecard, which is third-party code, never holds a token that can write: the first runs it with a read-only token, and the second, which runs only GitHub's own actions after a first step that checks the artifact's ID, uploads the results to code scanning. The second downloads the results by the ID that the first job's upload reported, never by the artifact's name, which a later upload in the same run could take over (FU-36).
 # .github/scorecard/policy.yml chooses which checks raise alerts. Workflow conventions as in AGENTS.md. This file and .github/scorecard/ are identical in all five BayanDocs repositories: change them in all of them together.
 name: Scorecard
 
@@ -29,6 +29,9 @@ jobs:
     defaults:
       run:
         shell: bash
+    # The ID that the artifact service gave the uploaded results, by which the upload job downloads them (FU-36).
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     env:
       # Scorecard 5.6.0, published 2026-10-12. The SHA-256 is the one in the release's scorecard_checksums.txt.
       SCORECARD_VERSION: 5.6.0
@@ -79,6 +82,7 @@ jobs:
           ' "$RUNNER_TEMP/results/scorecard.json" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the results for the upload job
+        id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: scorecard-results
@@ -97,6 +101,18 @@ jobs:
       contents: read # check out the repository, which the upload uses to match the results to its files
       security-events: write # upload the results to code scanning
     steps:
+      # download-artifact downloads every artifact of the run when it is given an empty ID, so this step stops the job unless the ID is a number.
+      - name: Stop unless the analysis reported the ID of its results
+        env:
+          ARTIFACT_ID: ${{ needs.analysis.outputs.artifact-id }}
+        run: |
+          case "$ARTIFACT_ID" in
+            '' | 0* | *[!0-9]*)
+              echo "::error::The job \"Scorecard analysis\" reported no artifact ID for its results."
+              exit 1
+              ;;
+          esac
+
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -105,7 +121,7 @@ jobs:
       - name: Download the results
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: scorecard-results
+          artifact-ids: ${{ needs.analysis.outputs.artifact-id }}
           path: ${{ runner.temp }}/results
 
       - name: Upload to code scanning

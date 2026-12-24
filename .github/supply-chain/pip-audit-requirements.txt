@@ -1,7 +1,7 @@
 # pip-audit and its dependencies, for the pip-audit job of the supply-chain workflow (.github/workflows/supply-chain.yml), which audits every hash-pinned requirements file of the repository (ADR-0017, Python tools in CI; work package X-003). Exact versions with SHA-256 hashes, installed with pip --require-hashes as wheels only; typing-extensions is installed only on Python 3.12 and older, as its marker says. docs/scripts/dev-setup.sh --pip-audit installs the same pins on a Linux x86-64 machine.
-# Generated with docs/scripts/python-tool-hashes.py 'pip-audit==2.10.1' 2026-11-14T06:33:00Z: wheels for CPython 3.11-3.14 on x86-64 Ubuntu 24.04.
-# Publish dates: pip-audit 2.10.1 on 2026-06-10; the newest pin, markdown-it-py 4.3.0, on 2026-11-10. pip-audit is a standalone CI tool that is never shipped, so its dependencies' open-source licenses (MIT, BSD, Apache-2.0, MPL-2.0 for certifi, PSF-2.0 for defusedxml and typing-extensions) are acceptable (ADR-0017, amendment "what the license allowlist covers").
-# Changed only in the monthly dependency session or for a security alert, in all five BayanDocs repositories; last changed in the joint dependency round of November 2026 (DEP-SHARED-2026-11). The supply-chain workflow audits this file too.
+# Generated with docs/scripts/python-tool-hashes.py 'pip-audit==2.10.1' 2026-11-14T06:33:00Z: wheels for CPython 3.11-3.14 on x86-64 Ubuntu 24.04. Then filelock was raised by hand to 4.3.0, with the SHA-256 that PyPI publishes for its only wheel (py3-none-any), because every cutoff late enough for filelock 4.3.0 also moves cachecontrol, certifi and platformdirs; uv resolves pip-audit 2.10.1 with filelock 4.3.0 at the cutoff above to exactly these pins.
+# Publish dates: pip-audit 2.10.1 on 2026-06-10; the newest pin, filelock 4.3.0, on 2026-11-22. pip-audit is a standalone CI tool that is never shipped, so its dependencies' open-source licenses (MIT, BSD, Apache-2.0, MPL-2.0 for certifi, PSF-2.0 for defusedxml and typing-extensions) are acceptable (ADR-0017, amendment "what the license allowlist covers").
+# Changed only in the monthly dependency session or for a security alert, in all five BayanDocs repositories; last changed for the security alert of 2026-12-06 on filelock 4.2.10 (SEC-FILELOCK: 30 advisories, CVE-2026-144333 to CVE-2026-144405, all fixed in filelock 4.3.0), which moved filelock alone; before that in the joint dependency round of November 2026 (DEP-SHARED-2026-11). The supply-chain workflow audits this file too.
 boolean-py==5.0 \
     --hash=sha256:ef28a70bd43115208441b53a045d1549e2f0ec6e3d08a9d142cbc41c1938e8d9
 cachecontrol==0.14.4 \
@@ -20,8 +20,8 @@ cyclonedx-python-lib==11.12.0 \
     --hash=sha256:0e807521a921a5c3cb8ce1153f8a61d29eedfe76a46aac2796b7c6b573391a54
 defusedxml==0.7.1 \
     --hash=sha256:a352e7e428770286cc899e2542b6cdaedb2b4953ff269a210103ec58f6198a61
-filelock==4.2.10 \
-    --hash=sha256:9479aaeb4db20b5a53e3da28493edd24720b66b8a0b84030aa56ccdf243d6857
+filelock==4.3.0 \
+    --hash=sha256:f933f39f7e01249a4a49b9abab30edc6d4b874624c3de5dd0b0d137aa8adb979
 idna==3.20 \
     --hash=sha256:ab7ae7122974553370f0bdb919e1a960b2cd1bc1ef0276416d896db81c14582c
 license-expression==30.4.4 \
