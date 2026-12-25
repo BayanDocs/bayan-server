@@ -593,6 +593,10 @@ class SharedWorkflowTests(unittest.TestCase):
             with self.subTest(workflow=file):
                 found[file] = len(python_calls(workflow))
                 self.assertEqual(python_problems(workflow), [])
+                self.assertEqual(expression_problems(workflow), [])
+                self.assertEqual(uses_problems(workflow), [])
+                if file in RUN_PYTHON:
+                    self.assertEqual(safe_path_problems(workflow), [])
         # These workflows run Python; if the rule stopped finding it there, the check above would pass without checking anything.
         for file in RUN_PYTHON:
             self.assertGreater(found.get(file, 0), 0, f"{file}: the rule finds no Python")
@@ -1093,6 +1097,17 @@ class RuleTests(unittest.TestCase):
                 broken = replaced(EXAMPLE_PYTHON, old, new)
                 line = next(line.strip() for line in broken.split("\n") if new in line)
                 self.assertEqual(python_problems(read(broken)), [problem.format("job test, step 1: its run: script", line)])
+        # More names of Python, each the name of one interpreter: builds with ABI flags (t free-threaded, d debug, m before Python 3.8), Debian's debug builds (-dbg), Windows' debug builds (_d) and pythonw.
+        venv = "python3 -I -m venv"
+        for name in ("python3t", "python3.13t", "python3.13td", "python3.7m", "python3-dbg", "python3.13-dbg", "python_d", "python_d.exe", "pythonw_d.exe", "pythonw3.13t.exe"):
+            with self.subTest(name):
+                self.assertEqual(python_problems(read(replaced(EXAMPLE_PYTHON, venv, f"{name} -m venv"))), [problem.format("job test, step 1: its run: script", f'{name} -m venv "$RUNNER_TEMP/tool"')])
+                self.assertEqual(python_problems(read(replaced(EXAMPLE_PYTHON, venv, f"{name} -I -m venv"))), [])
+        # A backslash ends the name of a folder as a slash does: in C:\\Python312\\python.exe, Python312 is a folder and python.exe the interpreter.
+        for path in ("C:\\Python312\\python.exe", '"C:\\Program Files\\Python313\\python.exe"'):
+            with self.subTest(path):
+                self.assertEqual(python_problems(read(replaced(EXAMPLE_PYTHON, venv, f"{path} -I -m venv"))), [])
+                self.assertEqual(python_problems(read(replaced(EXAMPLE_PYTHON, venv, f"{path} -m venv"))), [problem.format("job test, step 1: its run: script", f'{path} -m venv "$RUNNER_TEMP/tool"')])
         # A shell: or an env: can name Python too: a shell: runs every script of its step, its job or its workflow, and a script can run Python through a variable of an env:.
         step = "      - name: Python in isolated mode\n"
         job = "    runs-on: ubuntu-24.04\n"
@@ -1102,6 +1117,7 @@ class RuleTests(unittest.TestCase):
             "the workflow's defaults: run: shell:": ("name: Example\n", "defaults:\n  run:\n    shell: python3 {0}\n", "the workflow's defaults: run: shell:", "python3 {0}"),
             "a step's env:": ("        env:\n", "          PYTHON: python3\n", "job test, step 1: its env: PYTHON", "python3"),
             "a job's env:": (job, "    env:\n      TOOL: python3 -m tool\n", "job test: its env: TOOL", "python3 -m tool"),
+            "the env: of a job's container": (job, "    container:\n      image: ubuntu:24.04\n      env:\n        TOOL: python3 -m tool\n", "job test: its container's env: TOOL", "python3 -m tool"),
             "the workflow's env:": ("name: Example\n", "env:\n  TOOL: py -3 tool.py\n", "the workflow's env: TOOL", "py -3 tool.py"),
         }.items():
             with self.subTest(what):
@@ -1109,6 +1125,57 @@ class RuleTests(unittest.TestCase):
         for lines in ("        shell: python3 -I {0}\n", "        shell: bash\n"):
             with self.subTest(lines):
                 self.assertEqual(python_problems(read(inserted(EXAMPLE_PYTHON, step, lines))), [])
+        self.assertEqual(python_problems(read(inserted(EXAMPLE_PYTHON, job, "    container:\n      image: ubuntu:24.04\n      env:\n        TOOL: python3 -I -m tool\n"))), [])
+
+    def test_refuse_an_expression_in_a_script_or_a_shell(self) -> None:
+        # GitHub puts the value of an expression into a run: script or a shell: before the shell reads it, so an expression could name Python where the rule cannot see it.
+        problem = "{} holds an expression (${{{{ … }}}}), whose value the rule cannot read: {}"
+        self.assertEqual(expression_problems(read(EXAMPLE_PYTHON)), [])
+        step = "      - name: Python in isolated mode\n"
+        job = "    runs-on: ubuntu-24.04\n"
+        for what, (broken, where, line) in {
+            "a run: script": (replaced(EXAMPLE_PYTHON, "python3 -I -m venv", "${{ matrix.python }} -I -m venv"), "job test, step 1: its run: script", '${{ matrix.python }} -I -m venv "$RUNNER_TEMP/tool"'),
+            "a step's shell:": (inserted(EXAMPLE_PYTHON, step, "        shell: ${{ matrix.shell }}\n"), "job test, step 1: its shell:", "${{ matrix.shell }}"),
+            "a job's defaults: run: shell:": (inserted(EXAMPLE_PYTHON, job, "    defaults:\n      run:\n        shell: ${{ matrix.shell }} {0}\n"), "job test: its defaults: run: shell:", "${{ matrix.shell }} {0}"),
+            "the workflow's defaults: run: shell:": (inserted(EXAMPLE_PYTHON, "name: Example\n", "defaults:\n  run:\n    shell: ${{ vars.SHELL }} {0}\n"), "the workflow's defaults: run: shell:", "${{ vars.SHELL }} {0}"),
+        }.items():
+            with self.subTest(what):
+                self.assertEqual(expression_problems(read(broken)), [problem.format(where, line)])
+        # An env: may hold one (codeql.yml and scorecard.yml hand artifact IDs to their scripts so); what it gives a script is one of the rule's limits, which the header lists.
+        self.assertEqual(expression_problems(read(inserted(EXAMPLE_PYTHON, "        env:\n", "          PYTHON: ${{ matrix.python }}\n"))), [])
+
+    def test_find_a_local_action_a_docker_image_or_a_called_workflow_in_a_workflow_that_runs_python(self) -> None:
+        # The Python rule reads none of them, so the shared workflows that it checks must not use any (uses_problems, as in codeql.yml and scorecard.yml).
+        for uses, problem in (("./.github/actions/python", "is a local action, inside which no rule looks"), ("docker://docker.io/library/python:3.13", "is a Docker image, inside which no rule looks")):
+            with self.subTest(uses):
+                workflow = read(inserted(EXAMPLE_PYTHON, "    steps:\n", f"      - uses: {uses}\n"))
+                self.assertEqual(python_problems(workflow), [])
+                self.assertEqual(uses_problems(workflow), [f"job test, step 1: {uses} {problem}"])
+        workflow = read(EXAMPLE_PYTHON + "  called:\n    uses: ./.github/workflows/python.yml\n")
+        self.assertEqual(python_problems(workflow), [])
+        self.assertEqual(uses_problems(workflow), ["job called: it calls the workflow ./.github/workflows/python.yml, whose steps no rule reads"])
+
+    def test_find_a_job_that_runs_python_without_a_safe_path(self) -> None:
+        missing = 'job test: neither its env: nor the workflow\'s sets PYTHONSAFEPATH: "1"'
+        otherwise = '{} is {!r}: an env: may set PYTHONSAFEPATH, spelled so, only to "1"'
+        named = "{} names PYTHONSAFEPATH, which only an env: may set: {}"
+        job = "    runs-on: ubuntu-24.04\n"
+        safe = inserted(EXAMPLE_PYTHON, job, '    env:\n      PYTHONSAFEPATH: "1"\n')
+        self.assertEqual(safe_path_problems(read(EXAMPLE_PYTHON)), [missing])
+        self.assertEqual(safe_path_problems(read(safe)), [])
+        self.assertEqual(safe_path_problems(read(inserted(EXAMPLE_PYTHON, "name: Example\n", 'env:\n  PYTHONSAFEPATH: "1"\n'))), [])
+        # Linux reads the names of environment variables in their letter case, so only PYTHONSAFEPATH sets it there.
+        self.assertEqual(safe_path_problems(read(inserted(EXAMPLE_PYTHON, job, '    env:\n      PythonSafePath: "1"\n'))), [missing, otherwise.format("job test: its env: PythonSafePath", "1")])
+        # Nothing else may set it, or unset it: no other value in any env:, and no script or shell: that names it (which could also change it for the later steps through $GITHUB_ENV).
+        for what, (broken, problem) in {
+            "a step's env:": (inserted(safe, "        env:\n", '          PYTHONSAFEPATH: ""\n'), otherwise.format("job test, step 1: its env: PYTHONSAFEPATH", "")),
+            "the env: of a job's container": (inserted(safe, job, '    container:\n      image: ubuntu:24.04\n      env:\n        PYTHONSAFEPATH: "0"\n'), otherwise.format("job test: its container's env: PYTHONSAFEPATH", "0")),
+            "the workflow's env:": (inserted(safe, "name: Example\n", "env:\n  pythonsafepath: \"\"\n"), otherwise.format("the workflow's env: pythonsafepath", "")),
+            "a run: script": (replaced(safe, "          python3 -I -c 'import sys'", '          echo "PYTHONSAFEPATH=" >> "$GITHUB_ENV"\n          python3 -I -c \'import sys\''), named.format("job test, step 1: its run: script", 'echo "PYTHONSAFEPATH=" >> "$GITHUB_ENV"')),
+            "a step's shell:": (inserted(safe, "      - name: Python in isolated mode\n", "        shell: env -u PYTHONSAFEPATH bash -e {0}\n"), named.format("job test, step 1: its shell:", "env -u PYTHONSAFEPATH bash -e {0}")),
+        }.items():
+            with self.subTest(what):
+                self.assertEqual(safe_path_problems(read(broken)), [problem])
 
     def test_refuse_what_the_reader_cannot_read(self) -> None:
         # A character that YAML parsers take as a line break ends the guard's script, and the text after it becomes a key of the step.
