@@ -4,6 +4,7 @@
 # It runs in two steps:
 #   1. A canary. pip-audit must report the known vulnerabilities of the deliberately vulnerable pin in pip-audit-canary.txt (next to this script). If it reports none, it cannot be trusted to find any, for example because the vulnerability service it asks has changed, and the audit fails instead of passing without having checked anything.
 #   2. The audit. Every file named *requirements*.txt that Git tracks in the repository is audited in a run of pip-audit of its own, without installing anything: --disable-pip reads the exact versions from the file, --require-hashes refuses a file whose requirements are not hash-pinned, and --strict fails when a requirement cannot be read. pip-audit asks PyPI's vulnerability service. One run per file, because two files may pin the same package at different versions (REUSE's and pip-audit's both pin boolean-py and license-expression, for example), which pip-audit refuses within one run. pip-audit exits with status 1 both when it finds a vulnerability and when it cannot audit a file, so the script reads its JSON report, which pip-audit writes only in the first case: a vulnerability fails the audit with status 1, and a file that pip-audit could not audit fails it with status 2, never as a vulnerability.
+# pip-audit runs from a temporary folder outside the repository, with every file given by its absolute path and PYTHONSAFEPATH=1 in its environment: it starts Python by itself while it starts (its dependency pip-api runs `python -m pip --version`), and that Python would otherwise put pip-audit's working folder first on its module path, where a file of the checkout could stand in for one of Python's modules (PY-ISOLATE).
 #
 # Usage: audit_python_tools.py [--pip-audit PROGRAM] [--root DIR]
 #   --pip-audit   the pip-audit to run (default: pip-audit on PATH; docs/scripts/dev-setup.sh --pip-audit installs the pinned one)
@@ -16,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -30,6 +32,14 @@ CANARY = HERE / "pip-audit-canary.txt"
 CANARY_PACKAGE = "jinja2"
 # How pip-audit is run on every file: from the pinned versions and hashes in the file, without pip resolving or installing anything.
 AUDIT_OPTIONS = ["--require-hashes", "--disable-pip", "--progress-spinner", "off"]
+
+
+def run_pip_audit(pip_audit: str, arguments: List[str], folder: str) -> subprocess.CompletedProcess:
+    """Runs pip-audit in `folder`, a temporary folder outside the repository, with PYTHONSAFEPATH=1 in its environment. pip-audit starts Python by itself while it starts (its dependency pip-api runs `python -m pip --version` in pip-audit's working folder), and that Python puts its working folder first on its module path unless PYTHONSAFEPATH is set (Python 3.11 and later). So every path that pip-audit is given must be absolute."""
+    try:
+        return subprocess.run([pip_audit, *arguments], cwd=folder, env={**os.environ, "PYTHONSAFEPATH": "1"}, capture_output=True, text=True)
+    except OSError as error:
+        raise AuditError(f"cannot run {pip_audit}: {error}") from error
 
 
 class AuditError(Exception):
@@ -68,14 +78,7 @@ def run_canary(pip_audit: str) -> None:
     """Runs pip-audit on the canary; raises AuditError unless it reports the known vulnerabilities."""
     with tempfile.TemporaryDirectory() as folder:
         report = Path(folder) / "canary.json"
-        try:
-            result = subprocess.run(
-                [pip_audit, *AUDIT_OPTIONS, "--format", "json", "--output", str(report), "--requirement", str(CANARY)],
-                capture_output=True,
-                text=True,
-            )
-        except OSError as error:
-            raise AuditError(f"cannot run {pip_audit}: {error}") from error
+        result = run_pip_audit(pip_audit, [*AUDIT_OPTIONS, "--format", "json", "--output", str(report), "--requirement", str(CANARY.resolve())], folder)
         text = report.read_text(encoding="utf-8") if report.exists() else ""
     problem = canary_problem(result.returncode, text)
     if problem is not None:
@@ -108,15 +111,7 @@ def audit_file(pip_audit: str, root: Path, name: str) -> List[str]:
     """Audits one requirements file (`name`, relative to `root`) in a run of pip-audit of its own; returns its known vulnerabilities, one line each, and raises AuditError when pip-audit could not audit it."""
     with tempfile.TemporaryDirectory() as folder:
         report = Path(folder) / "report.json"
-        try:
-            result = subprocess.run(
-                [pip_audit, *AUDIT_OPTIONS, "--strict", "--format", "json", "--output", str(report), "--requirement", name],
-                cwd=root,
-                capture_output=True,
-                text=True,
-            )
-        except OSError as error:
-            raise AuditError(f"cannot run {pip_audit}: {error}") from error
+        result = run_pip_audit(pip_audit, [*AUDIT_OPTIONS, "--strict", "--format", "json", "--output", str(report), "--requirement", str((root / name).resolve())], folder)
         text = report.read_text(encoding="utf-8") if report.exists() else None
     return vulnerabilities(name, result.returncode, text, result.stderr)
 

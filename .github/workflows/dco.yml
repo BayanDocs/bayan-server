@@ -25,6 +25,9 @@ jobs:
     permissions:
       contents: read # check out the repository
       pull-requests: read # in the merge queue, read the queued pull request's head and description (check_dco.py --merge-group)
+    env:
+      # Python 3.11 and later then leave the working folder off the module path of every Python started in this job without -I or -E, also one that a tool starts by itself (PY-ISOLATE).
+      PYTHONSAFEPATH: "1"
     steps:
       - name: Check out the pull request with its full history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

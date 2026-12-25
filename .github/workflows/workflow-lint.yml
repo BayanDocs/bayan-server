@@ -34,6 +34,8 @@ jobs:
       run:
         shell: bash
     env:
+      # Python 3.11 and later then leave the working folder off the module path of every Python started in this job without -I or -E, also one that a tool starts by itself (PY-ISOLATE).
+      PYTHONSAFEPATH: "1"
       # pinact 5.0.2, published 2026-10-25. The SHA-256 is the one in the release's checksum file, and the same as in the pinact line of BINARIES in docs/scripts/cloud-environment-setup.sh.
       PINACT_VERSION: 5.0.2
       PINACT_SHA256: 7f003d8f51e984c2264d2009d430e3e0e87ae404a0e2dc2a9a277b0f731bf5b7

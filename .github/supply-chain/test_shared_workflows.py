@@ -8,7 +8,11 @@
 #   - Every step's uses: names an action of a GitHub repository as <owner>/<repository>[/<path>]@<ref>, with one / between its parts and none of them empty, . or .., and a repository whose name does not end in .git, the form in which the rules recognise an action: not a local action (./ or .\ from the checked-out files, $/ from the workflow's own repository) or a Docker image (docker://), inside which no rule looks, and not another spelling that the runner's source reads as an action, which the rules would not recognise (it takes \ for / and leaves empty parts out, so actions\download-artifact@… is download-artifact, and it keeps . and .. in an action's path, so github/codeql-action/./init@… is CodeQL's init). No job calls another workflow (jobs.<id>.uses:), whose steps no rule reads.
 #   - Nothing can skip the first step of a job that downloads an artifact or uploads a SARIF file, its guard, or let the job go on after it failed, or make it run something else than its script: no if: or continue-on-error: on it, no continue-on-error: on the job, no shell: on it, no defaults: run: shell: of the job or the workflow, and no BASH_ENV or SHELLOPTS, in any letter case, in an env: that reaches it (bash runs the file that BASH_ENV names before the script, and SHELLOPTS=noexec makes it read the script without running it; Windows reads the names of environment variables in any letter case).
 # GitHub finds an action's owner and repository whatever their letter case, so the rules recognise these actions in any letter case and with any ref, and fail on a ref that is not a full commit SHA. The runner hands each input of a step (with:) to its action as INPUT_<NAME>, the name in upper case, so the rules read inputs in any letter case: Name: is name:.
-# In this repository's copies of all six shared workflows (codeql.yml, dco.yml, reuse.yml, scorecard.yml, supply-chain.yml and workflow-lint.yml), they also check that Python runs in isolated mode (PY-ISOLATE): every name of a Python interpreter in a run: script, a shell: or a value of an env: is followed by -I. Started with -m, with -c or with a program on its standard input, Python otherwise puts its working folder, the root of the checkout, first on its module path, and started with a script, the script's own folder, so that a file of the checkout named like one of Python's standard modules would be imported in its place; -I leaves both off the path, and ignores the PYTHON* environment variables and the user's site-packages. The rule reads text, not shell: -I must be the next argument after the name, as an argument of its own, and a name of Python counts wherever it stands, also in prose, as a variable ($python) or as the delimiter of a here-document, in any letter case (py, Windows' launcher, only in lower case, because PY is a common delimiter).
+# In this repository's copies of all six shared workflows (codeql.yml, dco.yml, reuse.yml, scorecard.yml, supply-chain.yml and workflow-lint.yml), they also check how Python runs (PY-ISOLATE):
+#   - Every name of a Python interpreter in a run: script, a shell: or a value of an env: (the workflow's, a job's, a job's container's or a step's) is followed by -I, isolated mode. Started with -m, with -c or with a program on its standard input, Python otherwise puts its working folder, the root of the checkout, first on its module path, and started with a script, the script's own folder, so that a file of the checkout named like one of Python's standard modules would be imported in its place; -I leaves both off the path, and ignores the PYTHON* environment variables and the user's site-packages. The rule reads text, not shell: -I must be the next argument after the name, as an argument of its own, and a name of Python counts wherever it stands, also in prose, as a variable ($python) or as the delimiter of a here-document, in any letter case (py, Windows' launcher, only in lower case, because PY is a common delimiter).
+#   - No run: script or shell: holds an expression (${{ … }}), whose value GitHub puts into it before the shell reads it, where the rule cannot see it; and no step or job uses a local action, a Docker image or another workflow, inside which the rule does not look (uses_problems, as in codeql.yml and scorecard.yml).
+#   - In dco.yml, reuse.yml, supply-chain.yml and workflow-lint.yml, all of whose jobs run Python or a Python tool, every job sets PYTHONSAFEPATH: "1" in its env: or the workflow's, so that a Python that a tool starts by itself without -I or -E (pip-audit starts one, through its dependency pip-api) leaves its working folder off its module path too (Python 3.11 and later); no env: sets PYTHONSAFEPATH otherwise, and no run: script or shell: names it.
+# What the rule does not read: the inputs of a step (with:), which go to an action; the value of an expression in an env:, such as a matrix value or a step's output, which a script could run as Python through the variable; a script that a run: script starts by its #! line, or that an action runs; and any spelling of a name of Python outside its pattern (PYTHON_NAME below: PY, a name put together from parts or quoted in pieces, a link or a copy under another name). Those are left to the review that every change under .github/ gets as a security-relevant change (AGENTS.md).
 # The workflows are read as text by a small reader of the plain layout that these workflows use, not by a YAML library (the checks use Python's standard library only); a workflow that it cannot read fails the tests, and so does any character that YAML parsers may read as a line break or that does not show (every control character but the line feed, every format character, the line and paragraph separators, every space but ASCII's), a folded block scalar (">", whose lines YAML joins into one, so that a script would run otherwise than its lines read), and two keys of a mapping that differ only in letter case, which GitHub refuses too. Each rule is also tested on broken examples.
 #
 # Needs Python 3.9 or later, nothing else. This folder is identical in all five BayanDocs repositories: change it in all of them together.
@@ -19,7 +23,7 @@ import re
 import unicodedata
 import unittest
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple, Union
 
 WORKFLOWS = Path(__file__).resolve().parents[1] / "workflows"
 # The shared workflows that these tests check, and the one of them whose SARIF files must be checked against their analysis's SHA-256.
@@ -44,10 +48,12 @@ NO_CACHE = ((("with", "trap-caching"), "false"), (("with", "dependency-caching")
 # download-artifact's inputs that choose artifacts by name, or from another run or repository.
 REFUSED_INPUTS = (("name", "downloads an artifact by its name"), ("pattern", "downloads the artifacts whose names match a pattern"), ("github-token", "downloads from another run or repository"), ("repository", "downloads from another repository"), ("run-id", "downloads from another run"))
 NOT_CANCELLED = re.compile(r"(?:\$\{\{\s*!\s*cancelled\(\s*\)\s*\}\}|!\s*cancelled\(\s*\))")
-# A name of a Python interpreter as a word of its own: python, python3, python3.12, pythonw or pypy3 in any letter case, and py, Windows' launcher, in lower case only (PY is a common delimiter of here-documents), each also with .exe, after a path, a quote or a variable's $ (/usr/bin/python3, "$python"), but not inside a longer name (check_dco.py, python3-venv) or as a folder (python/bin).
-PYTHON_NAME = re.compile(r"(?<![A-Za-z0-9_.-])(?:(?i:(?:python|pypy)(?:[0-9]+(?:\.[0-9]+)*)?w?(?:\.exe)?)|py(?:\.exe)?)(?![A-Za-z0-9_./-])")
+# A name of a Python interpreter as a word of its own: python, python3, python3.12, pythonw or pypy3 in any letter case, also with ABI flags (t free-threaded as in python3.13t, d debug, m before Python 3.8), as Debian's debug build (python3-dbg) or Windows' (python_d), and py, Windows' launcher, in lower case only (PY is a common delimiter of here-documents), each also with .exe, after a path, a quote or a variable's $ (/usr/bin/python3, C:\Python312\python.exe, "$python"), but not inside a longer name (check_dco.py, python3-venv) or as a folder (python/bin, and Python312 in C:\Python312\, since a backslash ends a folder's name as a slash does).
+PYTHON_NAME = re.compile(r"(?<![A-Za-z0-9_.-])(?:(?i:(?:python|pypy)w?(?:[0-9]+(?:\.[0-9]+)*[dmt]*)?w?(?:-dbg|_d)?(?:\.exe)?)|py(?:\.exe)?)(?![A-Za-z0-9_./\\-])")
 # What must follow such a name: -I as the next argument, on its own, after the quote, brace or parenthesis that ends the name, if any.
 ISOLATED = re.compile(r"[\"'})]*[ \t]+-I(?=[\s\"']|$)")
+# The variable with which Python 3.11 and later leave the working folder, or a script's own folder, off the module path, as -P does, also in a Python that a tool starts by itself without -I or -E (safe_path_problems).
+SAFE_PATH = "PYTHONSAFEPATH"
 # What can keep a job's first step, its guard, from stopping the job.
 JOB_CONTINUES = "it has continue-on-error:, with which a run can pass although the job failed"
 GUARD_IF = "its first step has an if: of its own, which can skip it"
@@ -529,40 +535,81 @@ def sarif_problems(workflow: Dict[str, Node]) -> Dict[str, List[str]]:
     return result
 
 
-def python_calls(workflow: Dict[str, Node]) -> List[Tuple[str, str, bool]]:
-    """Every line that names a Python interpreter in a run: script, a shell: or a value of an env: of a workflow: where it stands, the line, and whether -I follows every name of Python on it. A shell: runs every script of its step, job or workflow, and a script can run Python through a variable that an env: sets."""
-    found: List[Tuple[str, str, bool]] = []
+class Passage(NamedTuple):
+    """A text of a workflow that the Python rules read: a run: script, a shell: or the value of a variable of an env:. Where it stands, its kind ("run", "shell" or "env"), the variable (an env:'s only), and the text."""
 
-    def scan(where: str, value: Node) -> None:
-        for line in text(value, where).split("\n"):
-            names = list(PYTHON_NAME.finditer(line))
-            if names:
-                found.append((where, line.strip(), all(ISOLATED.match(line, name.end()) for name in names)))
+    where: str
+    kind: str
+    variable: str
+    value: str
 
-    def scan_shell_and_env(node: Dict[str, Node], what: str, prefix: str) -> None:
+
+def passages(workflow: Dict[str, Node]) -> List[Passage]:
+    """Every run: script, shell: and value of an env: of a workflow: the workflow's defaults: run: shell: and env:, and in each job its defaults: run: shell:, its env:, its container's env:, and each step's shell:, env: and run: script. A shell: runs every script of its step, job or workflow, and a script can run Python through a variable that an env: sets."""
+    found: List[Passage] = []
+
+    def env(node: Dict[str, Node], what: str, where: str) -> None:
+        for key, value in mapping(node.get("env"), f"the env of {what}").items():
+            found.append(Passage(f"{where} {key}", "env", key, text(value, f"{where} {key}")))
+
+    def shell_and_env(node: Dict[str, Node], what: str, prefix: str) -> None:
         run = mapping(mapping(node.get("defaults"), f"the defaults of {what}").get("run"), f"the defaults of {what}")
         if "shell" in run:
-            scan(f"{prefix}defaults: run: shell:", run["shell"])
-        for key, value in mapping(node.get("env"), f"the env of {what}").items():
-            scan(f"{prefix}env: {key}", value)
+            found.append(Passage(f"{prefix}defaults: run: shell:", "shell", "", text(run["shell"], f"the shell of {what}")))
+        env(node, what, f"{prefix}env:")
 
-    scan_shell_and_env(workflow, "the workflow", "the workflow's ")
+    shell_and_env(workflow, "the workflow", "the workflow's ")
     for name, job in jobs(workflow).items():
-        scan_shell_and_env(job, f"job {name}", f"job {name}: its ")
+        shell_and_env(job, f"job {name}", f"job {name}: its ")
+        container = job.get("container")
+        if isinstance(container, dict):
+            env(container, f"the container of job {name}", f"job {name}: its container's env:")
         for number, step in enumerate(steps(job, name), start=1):
             where = f"job {name}, step {number}: its "
             if "shell" in step:
-                scan(f"{where}shell:", step["shell"])
-            for key, value in mapping(step.get("env"), f"the env of job {name}, step {number}").items():
-                scan(f"{where}env: {key}", value)
+                found.append(Passage(f"{where}shell:", "shell", "", text(step["shell"], f"{where}shell:")))
+            env(step, f"job {name}, step {number}", f"{where}env:")
             if "run" in step:
-                scan(f"{where}run: script", step["run"])
+                found.append(Passage(f"{where}run: script", "run", "", text(step["run"], f"{where}run: script")))
+    return found
+
+
+def python_calls(workflow: Dict[str, Node]) -> List[Tuple[str, str, bool]]:
+    """Every line of a run: script, a shell: or a value of an env: of a workflow (passages) that names a Python interpreter: where it stands, the line, and whether -I follows every name of Python on it."""
+    found: List[Tuple[str, str, bool]] = []
+    for passage in passages(workflow):
+        for line in passage.value.split("\n"):
+            names = list(PYTHON_NAME.finditer(line))
+            if names:
+                found.append((passage.where, line.strip(), all(ISOLATED.match(line, name.end()) for name in names)))
     return found
 
 
 def python_problems(workflow: Dict[str, Node]) -> List[str]:
     """Each line of a run: script, shell: or value of an env: that names Python without -I, isolated mode, as the next argument."""
     return [f"{where} names Python without -I (isolated mode) as the next argument: {line}" for where, line, isolated in python_calls(workflow) if not isolated]
+
+
+def expression_problems(workflow: Dict[str, Node]) -> List[str]:
+    """Each line of a run: script or a shell: that holds an expression: GitHub puts the expression's value into the text before the shell reads it, so the expression could name Python where the rule cannot see it."""
+    return [f"{passage.where} holds an expression (${{{{ … }}}}), whose value the rule cannot read: {line.strip()}" for passage in passages(workflow) if passage.kind != "env" for line in passage.value.split("\n") if "${{" in line]
+
+
+def safe_path_problems(workflow: Dict[str, Node]) -> List[str]:
+    """Each job whose env: and the workflow's leave PYTHONSAFEPATH unset or set otherwise than to "1", so that a Python that a tool starts by itself, without -I or -E, would put its working folder first on its module path (Python 3.11 and later read PYTHONSAFEPATH); each env: that sets PYTHONSAFEPATH, in any letter case, otherwise than PYTHONSAFEPATH: "1" (Windows reads the names of environment variables in any letter case, Linux only as written); and each line of a run: script or a shell: that names it, in any letter case, which could unset or change it, for the later steps too through $GITHUB_ENV."""
+    problems = []
+    workflow_env = mapping(workflow.get("env"), "the env of the workflow")
+    for name, job in jobs(workflow).items():
+        envs = (mapping(job.get("env"), f"the env of job {name}"), workflow_env)
+        if not any(text(env.get(SAFE_PATH), SAFE_PATH) == "1" for env in envs):
+            problems.append(f'job {name}: neither its env: nor the workflow\'s sets {SAFE_PATH}: "1"')
+    for passage in passages(workflow):
+        if passage.kind == "env":
+            if passage.variable.upper() == SAFE_PATH and (passage.variable, passage.value) != (SAFE_PATH, "1"):
+                problems.append(f'{passage.where} is {passage.value!r}: an env: may set {SAFE_PATH}, spelled so, only to "1"')
+        else:
+            problems += [f"{passage.where} names {SAFE_PATH}, which only an env: may set: {line.strip()}" for line in passage.value.split("\n") if SAFE_PATH in line.upper()]
+    return problems
 
 
 class SharedWorkflowTests(unittest.TestCase):
