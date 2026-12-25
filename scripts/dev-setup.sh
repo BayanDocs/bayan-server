@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs the tools bayan-server's checks need that are not part of the Rust toolchain, at exact versions verified against SHA-256 hashes (ADR-0017). Idempotent: a tool that is already installed is left alone, but only where it can be verified: cargo-deny or grype, in $BAYAN_TOOLS_BIN or elsewhere on PATH, only if the file is the pinned program, byte for byte (its SHA-256 is written below); the other tools only in their own folders, which this script fills from the pinned archives. A copy that merely prints the pinned version is neither used nor run. CI runs this script too, so local runs and CI use the same versions.
+# Installs the tools bayan-server's checks need that are not part of the Rust toolchain, at exact versions verified against SHA-256 hashes (ADR-0017). Idempotent: a tool that is already installed is left alone, but only where it can be verified. For cargo-deny or grype that is the copy in $BAYAN_TOOLS_BIN when there is one, and otherwise the first copy on PATH, and only if the file is the pinned program, byte for byte (its SHA-256 is written below); a copy in $BAYAN_TOOLS_BIN that is not is replaced. The other tools are trusted only in their own folders, which this script fills from the pinned archives. A copy that merely prints the pinned version is neither used nor run. scripts/test-dev-setup.sh tests these rules. CI runs this script too, so local runs and CI use the same versions.
 #
 # Usage: scripts/dev-setup.sh [tool ...]   installs the named tools (default: all)
 #
@@ -102,14 +102,17 @@ for entry in "${tools[@]}"; do
       echo "dev-setup: no SHA-256 of $name's program in this script" >&2
       exit 1
     fi
-    # Already installed (here or elsewhere on PATH)? Only a copy that is the pinned program, byte for byte, counts, and its bytes are checked before it is run: a copy that merely prints the pinned version (built from source, taken from another archive, or changed since) is neither used nor run, and the pinned program is installed into $bin_dir instead.
-    for candidate in "$bin_dir/$name" "$(command -v "$name" || true)"; do
-      if is_pinned_program "$candidate" "$program_sha256" && reports_version "$version" "$candidate" "${version_args[@]:1}"; then
-        echo "dev-setup: $name $version already installed ($candidate, the pinned program by its SHA-256)"
-        verified_bins+=("$name|$program_sha256")
-        continue 2
-      fi
-    done
+    # Already installed? The candidate is the copy in $bin_dir when there is one (a file or a symbolic link of that name), and only otherwise the first copy on PATH: a copy in $bin_dir that is not the pinned program must be replaced, never left there while this script accepts another copy and then puts $bin_dir first on PATH (the security review of bayan-server#26). Only a copy that is the pinned program, byte for byte, counts, and its bytes are checked before it is run: a copy that merely prints the pinned version (built from source, taken from another archive, or changed since) is neither used nor run, and the pinned program is installed into $bin_dir instead. scripts/test-dev-setup.sh tests these cases.
+    if [ -e "$bin_dir/$name" ] || [ -L "$bin_dir/$name" ]; then
+      candidate="$bin_dir/$name"
+    else
+      candidate="$(command -v "$name" || true)"
+    fi
+    if is_pinned_program "$candidate" "$program_sha256" && reports_version "$version" "$candidate" "${version_args[@]:1}"; then
+      echo "dev-setup: $name $version already installed ($candidate, the pinned program by its SHA-256)"
+      verified_bins+=("$name|$program_sha256")
+      continue
+    fi
   else
     # A folder of its own, marked with the hash of the archive it came from once it is complete.
     target="$tools_dir/$name"
@@ -173,7 +176,7 @@ for entry in "${tools[@]}"; do
   echo "dev-setup: installed $name $version into $where"
 done
 
-# Later commands run the first copy of a tool on PATH, which must be the pinned program too. In CI, $bin_dir goes first for the job's later steps (GitHub puts the folders that $GITHUB_PATH lists before PATH); elsewhere this script says which copy is in the way.
+# Later commands run the first copy of a tool on PATH, which must be the pinned program too. In CI, $bin_dir goes first for the job's later steps (GitHub puts the folders that $GITHUB_PATH lists before PATH); elsewhere this script says which copy is in the way. One gap remains, which only a check in the gate of the program it runs could close: when $CARGO_HOME/bin (normally ~/.cargo/bin) is not on PATH, `cargo deny` runs a cargo-deny there before any copy on PATH, and command -v here does not see it (CI and the BayanDocs cloud sessions have that folder on PATH).
 put_bin_dir_first=false
 case ":$PATH:" in
   *":$bin_dir:"*) ;;

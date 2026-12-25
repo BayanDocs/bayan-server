@@ -64,6 +64,9 @@ jobs:
         run: |
           rustup set auto-self-update disable
           rustup toolchain install
+      # Before CI trusts the script: it uses an installed cargo-deny or grype only if the file is the pinned program, and replaces a copy in its own folder that is not (tested with a made-up tool, without the network).
+      - name: dev-setup.sh uses an installed tool only if it is the pinned program (scripts/test-dev-setup.sh)
+        run: scripts/test-dev-setup.sh
       - name: Install pinned tools (scripts/dev-setup.sh)
         run: scripts/dev-setup.sh cargo-deny
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

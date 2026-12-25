@@ -37,7 +37,7 @@
 **/.clippy.toml @Gabrielc1925
 **/rustfmt.toml @Gabrielc1925
 **/.rustfmt.toml @Gabrielc1925
-# The scripts that CI runs: dev-setup.sh downloads the pinned tools that CI and the gate run (cargo-deny, grype, and the MLS spike's wasm-bindgen, Node.js, Chromium's headless shell and chromedriver) and checks each against the SHA-256 written in it before it runs; container-smoke-test.sh checks the container's security properties: that the image holds only the files the Dockerfile puts there, and that it runs with a read-only root filesystem, as the non-root user, with all capabilities dropped and no privilege escalation.
+# The scripts that CI runs: dev-setup.sh downloads the pinned tools that CI and the gate run (cargo-deny, grype, and the MLS spike's wasm-bindgen, Node.js, Chromium's headless shell and chromedriver) and checks each against the SHA-256 written in it before it runs, and uses a cargo-deny or grype that is already installed only if the file is the pinned program, which test-dev-setup.sh tests in CI before that job trusts it; container-smoke-test.sh checks the container's security properties: that the image holds only the files the Dockerfile puts there, and that it runs with a read-only root filesystem, as the non-root user, with all capabilities dropped and no privilege escalation.
 /scripts/ @Gabrielc1925
 # grype, which scans the container image and Cargo.lock for known vulnerabilities in CI and fails on high ones, reads its configuration, ignore rules included, from a .grype.<format> file (.grype.yaml, .grype.yml, .grype.json, .grype.toml and other formats) or a .grype/config.<format> file in the folder it runs in, which in CI is the repository's root (grype 0.124.0).
 /.grype.* @Gabrielc1925
