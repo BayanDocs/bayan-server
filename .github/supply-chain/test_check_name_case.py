@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Tests of check_name_case.py. The supply-chain workflow runs them before the check: python3 -m unittest discover --start-directory .github/supply-chain --pattern 'test_check_name_case.py'
+# Tests of check_name_case.py. The supply-chain workflow runs them before the check: python3 -I -m unittest discover --start-directory .github/supply-chain --pattern 'test_check_name_case.py'
 # Each test builds a Git repository whose index it fills with git update-index --cacheinfo, without files on disk, so that the tests behave the same on a file system that ignores letter case.
 
 from __future__ import annotations

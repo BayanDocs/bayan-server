@@ -33,7 +33,7 @@ jobs:
           persist-credentials: false
 
       - name: Test the DCO check
-        run: python3 -m unittest discover --start-directory .github/dco
+        run: python3 -I -m unittest discover --start-directory .github/dco
 
       # The event file holds the pull request's base, head and description, or in the merge queue the queue's branch; the description is read from that file or from GitHub's API, never pasted into this script. Only the merge queue's run gets the token, and an event that this step does not know stops the check instead of passing it.
       - name: Check the commits and the pull request description
@@ -41,7 +41,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.event_name == 'merge_group' && github.token || '' }}
         run: |
           case "$GITHUB_EVENT_NAME" in
-            pull_request) python3 .github/dco/check_dco.py --event "$GITHUB_EVENT_PATH" ;;
-            merge_group) python3 .github/dco/check_dco.py --merge-group "$GITHUB_EVENT_PATH" ;;
+            pull_request) python3 -I .github/dco/check_dco.py --event "$GITHUB_EVENT_PATH" ;;
+            merge_group) python3 -I .github/dco/check_dco.py --merge-group "$GITHUB_EVENT_PATH" ;;
             *) echo "::error title=DCO::The DCO check does not know the event $GITHUB_EVENT_NAME, so it checked nothing."; exit 2 ;;
           esac

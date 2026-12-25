@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Tests of audit_python_tools.py, with a stand-in for pip-audit so that they need no network. The supply-chain workflow runs them before the audit: python3 -m unittest discover --start-directory .github/supply-chain
+# Tests of audit_python_tools.py, with a stand-in for pip-audit so that they need no network. The supply-chain workflow runs them before the audit: python3 -I -m unittest discover --start-directory .github/supply-chain
 
 from __future__ import annotations
 

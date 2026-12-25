@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Tests for check_dco.py. The DCO workflow runs them before the check itself; to run them on your own machine:
-#   python3 -m unittest discover --start-directory .github/dco --verbose
+#   python3 -I -m unittest discover --start-directory .github/dco --verbose
 # Each test builds a small Git repository in a temporary folder with exactly the commits it needs, so nothing depends on this repository's history or on your Git settings.
 
 from __future__ import annotations

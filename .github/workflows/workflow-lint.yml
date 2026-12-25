@@ -46,7 +46,7 @@ jobs:
       # Into a virtual environment outside the checkout. A wheel only, so no package code runs while it is installed.
       - name: Install zizmor (exact version, SHA-256 hash checked)
         run: |
-          python3 -m venv "$RUNNER_TEMP/zizmor"
+          python3 -I -m venv "$RUNNER_TEMP/zizmor"
           "$RUNNER_TEMP/zizmor/bin/pip" install --no-input --disable-pip-version-check --require-hashes --only-binary :all: --requirement .github/workflow-lint/requirements.txt
           "$RUNNER_TEMP/zizmor/bin/zizmor" --version
 

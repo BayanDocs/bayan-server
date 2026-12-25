@@ -34,7 +34,7 @@ jobs:
       # Into a virtual environment outside the checkout, so that REUSE does not check its own files. Wheels only, REUSE's own included (it publishes one since version 6.3.0), so no package code runs while it is installed.
       - name: Install REUSE (exact versions, SHA-256 hashes checked)
         run: |
-          python3 -m venv "$RUNNER_TEMP/reuse"
+          python3 -I -m venv "$RUNNER_TEMP/reuse"
           "$RUNNER_TEMP/reuse/bin/pip" install --no-input --disable-pip-version-check --require-hashes --only-binary :all: --requirement .github/reuse/requirements.txt
           "$RUNNER_TEMP/reuse/bin/reuse" --version | head -n 1
 
