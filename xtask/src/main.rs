@@ -158,8 +158,10 @@ fn sqlx_prepare(check: bool) -> Result {
     ] {
         remove_file_if_exists(&work.join(stale))?;
     }
+    // -I, isolated mode: with -c, Python would otherwise look for its standard modules (sqlite3 here) first in the working folder, the root of the checkout in CI.
     let mut apply = Command::new("python3");
     apply.args([
+        "-I",
         "-c",
         "import sqlite3, sys\ncon = sqlite3.connect(sys.argv[1])\nfor path in sys.argv[2:]:\n    con.executescript(open(path, encoding='utf-8').read())\ncon.commit()\ncon.close()",
     ]);

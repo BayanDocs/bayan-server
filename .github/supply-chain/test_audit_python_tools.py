@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Tests of audit_python_tools.py, with a stand-in for pip-audit so that they need no network. The supply-chain workflow runs them before the audit: python3 -m unittest discover --start-directory .github/supply-chain
+# Tests of audit_python_tools.py, with a stand-in for pip-audit so that they need no network. The supply-chain workflow runs them before the audit: python3 -I -m unittest discover --start-directory .github/supply-chain
 
 from __future__ import annotations
 
@@ -20,23 +20,24 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import audit_python_tools  # noqa: E402
 
-# A stand-in for pip-audit. FAKE_PIP_AUDIT chooses how it behaves: "honest" reports the canary's vulnerabilities and finds none elsewhere, "silent" reports nothing at all, "vulnerable" also finds a vulnerability in deps/requirements-tools.txt, and "broken" fails on that file the way pip-audit does when it cannot audit one (exit status 1, an error message, no report). Every call is logged as a JSON line to FAKE_PIP_AUDIT_LOG.
+# A stand-in for pip-audit. FAKE_PIP_AUDIT chooses how it behaves: "honest" reports the canary's vulnerabilities and finds none elsewhere, "silent" reports nothing at all, "vulnerable" also finds a vulnerability in deps/requirements-tools.txt, and "broken" fails on that file the way pip-audit does when it cannot audit one (exit status 1, an error message, no report). Every call is logged as a JSON line to FAKE_PIP_AUDIT_LOG: its arguments, its working folder and its PYTHONSAFEPATH, because pip-audit starts Python by itself in its working folder (pip-api runs `python -m pip --version` when pip-audit starts).
 FAKE = textwrap.dedent(
     """\
     import json, os, sys
     arguments = sys.argv[1:]
     with open(os.environ["FAKE_PIP_AUDIT_LOG"], "a", encoding="utf-8") as log:
-        log.write(json.dumps(arguments) + "\\n")
+        log.write(json.dumps({"arguments": arguments, "cwd": os.getcwd(), "safe_path": os.environ.get("PYTHONSAFEPATH")}) + "\\n")
     mode = os.environ["FAKE_PIP_AUDIT"]
     files = [arguments[index + 1] for index, argument in enumerate(arguments) if argument == "--requirement"]
     canary = any(name.endswith("pip-audit-canary.txt") for name in files)
-    if mode == "broken" and files == ["deps/requirements-tools.txt"]:
+    tools = len(files) == 1 and files[0].endswith("deps/requirements-tools.txt")
+    if mode == "broken" and tools:
         print("ERROR:pip_audit._cli:package jinja2 has duplicate requirements", file=sys.stderr)
         sys.exit(1)
     if canary:
         vulns = [] if mode == "silent" else [{"id": "PYSEC-2026-1471", "fix_versions": ["3.1.6"], "aliases": [], "description": ""}]
         dependencies = [{"name": "jinja2", "version": "3.1.4", "vulns": vulns}]
-    elif mode == "vulnerable" and files == ["deps/requirements-tools.txt"]:
+    elif mode == "vulnerable" and tools:
         dependencies = [{"name": "cmake", "version": "4.1.0", "vulns": [{"id": "PYSEC-2026-0001", "fix_versions": ["4.1.1"], "aliases": [], "description": ""}]}]
     else:
         dependencies = [{"name": "reuse", "version": "6.2.0", "vulns": []}]
@@ -89,8 +90,8 @@ class AuditTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"FAKE_PIP_AUDIT": mode, "FAKE_PIP_AUDIT_LOG": str(self.log)}):
             with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
                 status = audit_python_tools.main(["--pip-audit", str(self.fake), "--root", str(self.root)])
-        calls = [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()] if self.log.exists() else []
-        return status, output.getvalue(), calls
+        self.records = [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()] if self.log.exists() else []
+        return status, output.getvalue(), [record["arguments"] for record in self.records]
 
     def test_finds_the_tracked_requirements_files(self) -> None:
         self.assertEqual(
@@ -112,8 +113,27 @@ class AuditTests(unittest.TestCase):
             files = [audit[index + 1] for index, argument in enumerate(audit) if argument == "--requirement"]
             self.assertEqual(len(files), 1, audit)
             audited += files
-        self.assertEqual(sorted(audited), [".github/reuse/build-requirements.txt", ".github/reuse/requirements.txt", "deps/requirements-tools.txt"])
+        self.assertEqual(sorted(Path(name).resolve().relative_to(self.root.resolve()).as_posix() for name in audited), [".github/reuse/build-requirements.txt", ".github/reuse/requirements.txt", "deps/requirements-tools.txt"])
         self.assertIn("No known vulnerabilities", output)
+
+    # pip-audit starts Python by itself while it starts (pip-api runs `python -m pip --version`), in its own working folder, so a file there could stand in for one of Python's modules. The script therefore starts pip-audit from a temporary folder outside the repository, names every requirements file by its absolute path, and sets PYTHONSAFEPATH=1, also when the audit itself is started from inside the repository.
+    def test_runs_pip_audit_outside_the_repository_with_a_safe_path(self) -> None:
+        started_in = os.getcwd()
+        os.chdir(self.root)
+        try:
+            status, output, calls = self.run_main("honest")
+        finally:
+            os.chdir(started_in)
+        self.assertEqual(status, 0, output)
+        self.assertEqual(len(self.records), 4, self.records)
+        root = self.root.resolve()
+        for record in self.records:
+            with self.subTest(arguments=record["arguments"]):
+                folder = Path(record["cwd"]).resolve()
+                self.assertFalse(folder == root or root in folder.parents, f"pip-audit ran in {folder}, inside the audited repository")
+                self.assertEqual(record["safe_path"], "1")
+                files = [record["arguments"][index + 1] for index, argument in enumerate(record["arguments"]) if argument == "--requirement"]
+                self.assertTrue(files and all(Path(name).is_absolute() for name in files), files)
 
     def test_fails_when_a_pin_is_vulnerable(self) -> None:
         status, output, _ = self.run_main("vulnerable")

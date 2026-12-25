@@ -22,6 +22,9 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read # check out the repository
+    env:
+      # Python 3.11 and later then leave the working folder off the module path of every Python started in this job without -I or -E, also one that a tool starts by itself (PY-ISOLATE).
+      PYTHONSAFEPATH: "1"
     defaults:
       run:
         shell: bash
@@ -34,7 +37,7 @@ jobs:
       # Into a virtual environment outside the checkout, so that REUSE does not check its own files. Wheels only, REUSE's own included (it publishes one since version 6.3.0), so no package code runs while it is installed.
       - name: Install REUSE (exact versions, SHA-256 hashes checked)
         run: |
-          python3 -m venv "$RUNNER_TEMP/reuse"
+          python3 -I -m venv "$RUNNER_TEMP/reuse"
           "$RUNNER_TEMP/reuse/bin/pip" install --no-input --disable-pip-version-check --require-hashes --only-binary :all: --requirement .github/reuse/requirements.txt
           "$RUNNER_TEMP/reuse/bin/reuse" --version | head -n 1
 

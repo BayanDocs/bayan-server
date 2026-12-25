@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Tests of check_update_bots.py. The supply-chain workflow runs them before the check: python3 -m unittest discover --start-directory .github/supply-chain
+# Tests of check_update_bots.py. The supply-chain workflow runs them before the check: python3 -I -m unittest discover --start-directory .github/supply-chain
 
 from __future__ import annotations
 
