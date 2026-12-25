@@ -31,7 +31,7 @@ etc/group 0644 0:0
 etc/passwd 0644 0:0
 usr/local/bin/bayan-server 0755 0:0"
 docker save --output "$saved" "$image"
-contents="$(python3 - "$saved" <<'PY'
+contents="$(python3 -I - "$saved" <<'PY'
 import json, sys, tarfile
 entries = {}
 with tarfile.open(sys.argv[1]) as image:
@@ -91,12 +91,12 @@ pass "the SQLite database lives on the /data volume"
 
 # Logs are JSON (the image sets BAYAN_LOG_FORMAT=json).
 logs="$(docker logs "$name" 2>&1)"
-printf '%s\n' "$logs" | python3 -c 'import json, sys; [json.loads(line) for line in sys.stdin if line.strip()]' \
+printf '%s\n' "$logs" | python3 -I -c 'import json, sys; [json.loads(line) for line in sys.stdin if line.strip()]' \
   || fail "log lines are not JSON"
 pass "logs are JSON lines"
 
 # Graceful shutdown on SIGTERM, with Docker's default stop timeout (10 seconds), while a client holds half a request open: the server must still stop by itself instead of being killed (exit code 137).
-python3 - "$port" <<'PY' &
+python3 -I - "$port" <<'PY' &
 import socket, sys, time
 connection = socket.create_connection(("127.0.0.1", int(sys.argv[1])))
 connection.sendall(b"GET /healthz HTTP/1.1\r\nHost: smoke-test\r\n")
