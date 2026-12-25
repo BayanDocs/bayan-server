@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Installs the tools bayan-server's checks need that are not part of the Rust toolchain, at exact versions verified against SHA-256 hashes (ADR-0017). Idempotent: a tool already installed at the pinned version is left alone. CI runs this script too, so local runs and CI use the same versions.
+# Installs the tools bayan-server's checks need that are not part of the Rust toolchain, at exact versions verified against SHA-256 hashes (ADR-0017). Idempotent: a tool that is already installed is left alone, as follows. cargo-deny and grype: the candidate is the copy in $BAYAN_TOOLS_BIN when there is one (a file or a symbolic link of that name), and otherwise the first copy on PATH. It is used only if the file is the pinned program, byte for byte (its SHA-256 is written below), which is checked before the copy is ever run. A copy in $BAYAN_TOOLS_BIN that is not the pinned program is replaced by a verified install, and a copy that merely prints the pinned version is neither used nor run (scripts/test-dev-setup.sh tests these rules). The MLS spike's tools (wasm-bindgen, Node.js, chromedriver and Chromium's headless shell) are never taken from PATH. Each is reused from its own folder under $BAYAN_TOOLS_DIR when that folder is marked with the SHA-256 of the pinned archive it came from and its program prints the pinned version. The marker is the file .bayandocs-sha256, which this script writes once it has checked that archive and installed the folder. Their bytes are not checked again. CI runs this script too, so local runs and CI use the same versions.
 #
 # Usage: scripts/dev-setup.sh [tool ...]   installs the named tools (default: all)
 #
 # cargo-deny and grype go into $BAYAN_TOOLS_BIN (default ~/.local/bin). The tools that run the MLS spike's tests in WebAssembly (spikes/mls) go into their own folders under $BAYAN_TOOLS_DIR (default ~/.local/share/bayandocs/server-tools), not on PATH, so they never replace a Node.js, browser or wasm-bindgen you use elsewhere; `cargo xtask mls-spike-wasm` finds them there.
 #
-# Pins change only in the monthly dependency session; keep cargo-deny, grype and Node.js equal to docs/scripts/cloud-environment-setup.sh, Node.js and the Chromium headless shell equal to bayan-web's scripts/dev-setup.sh, and wasm-bindgen equal to the wasm-bindgen crate in spikes/mls/Cargo.lock (the test runner refuses other versions). Every version was at least 24 hours old when pinned.
+# Pins change only in the monthly dependency session (a new version of cargo-deny or grype also needs the SHA-256 of the program in its archive, the last field below, which this script prints when the archive's program has another); keep cargo-deny, grype and Node.js equal to docs/scripts/cloud-environment-setup.sh, Node.js and the Chromium headless shell equal to bayan-web's scripts/dev-setup.sh, and wasm-bindgen equal to the wasm-bindgen crate in spikes/mls/Cargo.lock (the test runner refuses other versions). Every version was at least 24 hours old when pinned.
 #   cargo-deny 0.22.3               released 2026-12-03  dependency policy checks in `cargo xtask verify`
 #   grype 0.124.0                   released 2026-12-17  container image vulnerability scanner (CI)
 #   wasm-bindgen 0.2.130            released 2026-10-30  wasm-bindgen and wasm-bindgen-test-runner, for the MLS spike's WebAssembly tests and size measurement
@@ -19,11 +19,12 @@ set -euo pipefail
 bin_dir="${BAYAN_TOOLS_BIN:-$HOME/.local/bin}"
 tools_dir="${BAYAN_TOOLS_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/bayandocs/server-tools}"
 
-# name | version | URL | SHA-256 of the archive | what to install | command (relative to the install location) that prints the version
+# name | version | URL | SHA-256 of the archive | what to install | command (relative to the install location) that prints the version | for "bin" only: SHA-256 of that program in the archive
 # What to install: "bin:<path>" copies that file from the archive into $bin_dir; "files:<path>,<path>,..." copies those files into $tools_dir/<name>/; "tree:<directory>" installs that directory of the archive as $tools_dir/<name>/.
+# The SHA-256 of a "bin" program was taken from the program in its archive, after the archive's own SHA-256 had been checked (on 2026-12-25 for cargo-deny 0.22.3 and grype 0.124.0): it lets this script verify a copy that is already installed, without downloading the archive again.
 tools=(
-  "cargo-deny|0.22.3|https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/cargo-deny-0.22.3-x86_64-unknown-linux-musl.tar.gz|f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c|bin:cargo-deny-0.22.3-x86_64-unknown-linux-musl/cargo-deny|cargo-deny --version"
-  "grype|0.124.0|https://github.com/anchore/grype/releases/download/v0.124.0/grype_0.124.0_linux_amd64.tar.gz|eac3d7bfde660dcf286c32da3e470e1dd957fe5fe31bf4b32967587b35fb28fe|bin:grype|grype --version"
+  "cargo-deny|0.22.3|https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/cargo-deny-0.22.3-x86_64-unknown-linux-musl.tar.gz|f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c|bin:cargo-deny-0.22.3-x86_64-unknown-linux-musl/cargo-deny|cargo-deny --version|5e7b8eeebfd444dad8e949ca7ba2148091fd56e5a7e6464dc59c76a2225f81ad"
+  "grype|0.124.0|https://github.com/anchore/grype/releases/download/v0.124.0/grype_0.124.0_linux_amd64.tar.gz|eac3d7bfde660dcf286c32da3e470e1dd957fe5fe31bf4b32967587b35fb28fe|bin:grype|grype --version|57c793f2f08a564bee4d7f89744a799e94018e66eb1d9c4d140b39419ddddcc0"
   "wasm-bindgen|0.2.130|https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz|9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f|files:wasm-bindgen-0.2.130-x86_64-unknown-linux-musl/wasm-bindgen,wasm-bindgen-0.2.130-x86_64-unknown-linux-musl/wasm-bindgen-test-runner|wasm-bindgen --version"
   "node|24.24.0|https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-x64.tar.xz|e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17|files:node-v24.24.0-linux-x64/bin/node|node --version"
   "chromedriver|161.0.8219.4|https://storage.googleapis.com/chrome-for-testing-public/161.0.8219.4/linux64/chromedriver-linux64.zip|0dcc579eb4934ce337f59ebb9c247f4b0235d6d3bfbd2c2d579e4028e62a0dbe|files:chromedriver-linux64/chromedriver|chromedriver --version"
@@ -53,6 +54,17 @@ reports_version() {
   "$@" 2>/dev/null | grep -qE "(^| |v)${version//./\\.}( |$)"
 }
 
+# Prints the SHA-256 of the file `path`.
+sha256_of() {
+  sha256sum <"$1" | cut -d ' ' -f 1
+}
+
+# Whether `path` is the pinned program whose SHA-256 is `sha256`: an executable file with exactly those bytes. This is checked before a copy is ever run, so that this script runs no copy it has not verified.
+is_pinned_program() {
+  local path="$1" sha256="$2"
+  [ -n "$path" ] && [ -f "$path" ] && [ -x "$path" ] && [ "$(sha256_of "$path")" = "$sha256" ]
+}
+
 # Says why chromedriver or the headless shell (`name`; `command` is the program and its arguments) did not report its version: what the program printed, the shared libraries it needs that ldd cannot find, and the command that installs the Ubuntu packages in browser_packages. ldd may run the program to list its libraries (see ldd(1)), which adds no risk: the program, from an archive whose SHA-256 was checked, has just been run anyway.
 explain_browser_failure() {
   local name="$1"
@@ -75,8 +87,10 @@ explain_browser_failure() {
 }
 
 mkdir -p "$bin_dir" "$tools_dir"
+# The "bin" tools that this run installed or found verified, as "name|SHA-256 of the program", for the check of PATH at the end.
+verified_bins=()
 for entry in "${tools[@]}"; do
-  IFS='|' read -r name version url sha256 install version_command <<<"$entry"
+  IFS='|' read -r name version url sha256 install version_command program_sha256 <<<"$entry"
   if [ "${#wanted[@]}" -gt 0 ] && ! printf '%s\n' "${wanted[@]}" | grep -qx "$name"; then
     continue
   fi
@@ -84,13 +98,21 @@ for entry in "${tools[@]}"; do
   paths="${install#*:}"
   read -r -a version_args <<<"$version_command"
   if [ "$kind" = bin ]; then
-    # Already installed at the pinned version (here or elsewhere on PATH)?
-    for candidate in "$bin_dir/$name" "$(command -v "$name" || true)"; do
-      if [ -n "$candidate" ] && [ -x "$candidate" ] && reports_version "$version" "$candidate" "${version_args[@]:1}"; then
-        echo "dev-setup: $name $version already installed ($candidate)"
-        continue 2
-      fi
-    done
+    if ! [[ "$program_sha256" =~ ^[0-9a-f]{64}$ ]]; then
+      echo "dev-setup: no SHA-256 of $name's program in this script" >&2
+      exit 1
+    fi
+    # Already installed? The candidate is the copy in $bin_dir when there is one (a file or a symbolic link of that name), and only otherwise the first copy on PATH: a copy in $bin_dir that is not the pinned program must be replaced, never left there while this script accepts another copy and then puts $bin_dir first on PATH (the security review of bayan-server#26). Only a copy that is the pinned program, byte for byte, counts, and its bytes are checked before it is run: a copy that merely prints the pinned version (built from source, taken from another archive, or changed since) is neither used nor run, and the pinned program is installed into $bin_dir instead. scripts/test-dev-setup.sh tests these cases.
+    if [ -e "$bin_dir/$name" ] || [ -L "$bin_dir/$name" ]; then
+      candidate="$bin_dir/$name"
+    else
+      candidate="$(command -v "$name" || true)"
+    fi
+    if is_pinned_program "$candidate" "$program_sha256" && reports_version "$version" "$candidate" "${version_args[@]:1}"; then
+      echo "dev-setup: $name $version already installed ($candidate, the pinned program by its SHA-256)"
+      verified_bins+=("$name|$program_sha256")
+      continue
+    fi
   else
     # A folder of its own, marked with the hash of the archive it came from once it is complete.
     target="$tools_dir/$name"
@@ -118,8 +140,15 @@ for entry in "${tools[@]}"; do
   esac
   case "$kind" in
     bin)
+      # The archive's SHA-256 has been checked, so its program must have the SHA-256 written here; if it has another, that value is wrong.
+      found_sha256="$(sha256_of "$tmp/x/${members[0]}")"
+      if [ "$found_sha256" != "$program_sha256" ]; then
+        echo "dev-setup: the program in $name's verified archive has the SHA-256 $found_sha256, not $program_sha256 as written in this script; correct the script" >&2
+        exit 1
+      fi
       install -m 0755 "$tmp/x/${members[0]}" "$bin_dir/$name"
       reports_version "$version" "$bin_dir/$name" "${version_args[@]:1}" || { echo "dev-setup: $name does not report version $version" >&2; exit 1; }
+      verified_bins+=("$name|$program_sha256")
       where="$bin_dir"
       ;;
     files | tree)
@@ -147,13 +176,31 @@ for entry in "${tools[@]}"; do
   echo "dev-setup: installed $name $version into $where"
 done
 
+# Later commands run the first copy of a tool on PATH, which must be the pinned program too. In CI, $bin_dir goes first for the job's later steps (GitHub puts the folders that $GITHUB_PATH lists before PATH); elsewhere this script says which copy is in the way. One gap remains, which only a check in the gate of the program it runs could close: when $CARGO_HOME/bin (normally ~/.cargo/bin) is not on PATH, `cargo deny` runs a cargo-deny there before any copy on PATH, and command -v here does not see it (CI and the BayanDocs cloud sessions have that folder on PATH).
+put_bin_dir_first=false
 case ":$PATH:" in
   *":$bin_dir:"*) ;;
-  *)
-    if [ -n "${GITHUB_PATH:-}" ]; then
-      echo "$bin_dir" >>"$GITHUB_PATH"
-    else
-      echo "dev-setup: add $bin_dir to your PATH"
-    fi
-    ;;
+  *) put_bin_dir_first=true ;;
 esac
+for verified in "${verified_bins[@]}"; do
+  IFS='|' read -r name program_sha256 <<<"$verified"
+  first="$(command -v "$name" || true)"
+  if [ -n "$first" ] && ! is_pinned_program "$first" "$program_sha256"; then
+    put_bin_dir_first=true
+    if [ -n "${GITHUB_PATH:-}" ]; then
+      echo "dev-setup: $first comes first on PATH and is not the pinned $name; $bin_dir goes first for the later steps of this job"
+    else
+      echo "dev-setup: $first comes first on your PATH and is not the pinned $name, which is in $bin_dir: put $bin_dir before $(dirname -- "$first") in your PATH, or remove that copy" >&2
+    fi
+  fi
+done
+if [ "$put_bin_dir_first" = true ]; then
+  if [ -n "${GITHUB_PATH:-}" ]; then
+    echo "$bin_dir" >>"$GITHUB_PATH"
+  else
+    case ":$PATH:" in
+      *":$bin_dir:"*) ;;
+      *) echo "dev-setup: add $bin_dir to your PATH" ;;
+    esac
+  fi
+fi

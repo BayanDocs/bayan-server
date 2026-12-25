@@ -365,8 +365,12 @@ mod tests {
     const SERVER_POLICY: &str = include_str!("../../deny.toml");
     const SPIKE_POLICY: &str = include_str!("../../spikes/mls/deny.toml");
 
-    /// Checks that `spike` is `server` byte for byte, except for exactly one added line for each of `SPIKE_ADVISORIES`, in that order and one after the other, inside the `ignore` list of `[advisories]` (after its line `ignore = [` and before the line `]` that closes it), and that each of these lines is exactly `  { id = "<advisory>", reason = "…" },` with a reason that contains no `"` and no `\`, so that each line holds its one exception and nothing else: no further exception, as a table or a bare string, and no other key. With no advisory in `SPIKE_ADVISORIES`, as today, the two files must be equal, byte for byte. Also checks that the `ignore` list of `server` is empty, its line `ignore = [` directly followed by the line `]`, so that the server's own audit has no advisory exception, whatever an entry there would hold and however it would write an ID (a TOML escape such as `\u0030` writes the same ID with other characters). The server keeps no advisory exception of its own: one that a future security alert needs changes this check in a reviewed pull request, together with the owner's acceptance, and so does a further exception for the spike. It reads both files line by line, so it also refuses `'''` and `"""`, which open and close multi-line strings, on every line of `server` that is not a comment: a multi-line string could hide a fake `ignore = [` and `]` while a real list follows. Its job is narrow: keep the spike's exceptions out of the server's audit, and keep the two files in step. It does not judge the policy that both files share: a setting in both, such as a crate excluded from the graph, changes what both audits see, and the security review that CODEOWNERS requires for every change to either file is where such a weakening is caught.
-    fn check_spike_policy(server: &str, spike: &str) -> Result<(), String> {
+    /// Checks that `spike` is `server` byte for byte, except for exactly one added line for each of `spike_advisories` (for the real files `SPIKE_ADVISORIES`; the tests also pass a made-up list), in that order and one after the other, inside the `ignore` list of `[advisories]` (after its line `ignore = [` and before the line `]` that closes it), and that each of these lines is exactly `  { id = "<advisory>", reason = "…" },` with a reason that contains no `"` and no `\`, so that each line holds its one exception and nothing else: no further exception, as a table or a bare string, and no other key. With no advisory in `spike_advisories`, as for the real files today, the two files must be equal, byte for byte. Also checks that the `ignore` list of `server` is empty, its line `ignore = [` directly followed by the line `]`, so that the server's own audit has no advisory exception, whatever an entry there would hold and however it would write an ID (a TOML escape such as `\u0030` writes the same ID with other characters). The server keeps no advisory exception of its own: one that a future security alert needs changes this check in a reviewed pull request, together with the owner's acceptance, and so does a further exception for the spike. It reads both files line by line, so it also refuses `'''` and `"""`, which open and close multi-line strings, on every line of `server` that is not a comment: a multi-line string could hide a fake `ignore = [` and `]` while a real list follows. Its job is narrow: keep the spike's exceptions out of the server's audit, and keep the two files in step. It does not judge the policy that both files share: a setting in both, such as a crate excluded from the graph, changes what both audits see, and the security review that CODEOWNERS requires for every change to either file is where such a weakening is caught.
+    fn check_spike_policy(
+        server: &str,
+        spike: &str,
+        spike_advisories: &[&str],
+    ) -> Result<(), String> {
         let server_lines: Vec<&str> = server.split_inclusive('\n').collect();
         let spike_lines: Vec<&str> = spike.split_inclusive('\n').collect();
         // This check reads the files line by line, which a multi-line string could deceive, for example by hiding a fake `ignore = [` and `]` while a real list follows: it refuses their delimiters outside comments. The spike's file must equal the root's but for its added lines, whose strict form below keeps each reason inside one basic string, so they cannot open a multi-line string either.
@@ -410,8 +414,8 @@ mod tests {
                     .to_owned(),
             );
         }
-        // The spike's file is the root's, with one line for each of `SPIKE_ADVISORIES` added where the root's list closes (none today, so the two files must be equal); every other line must be the root file's.
-        let count = SPIKE_ADVISORIES.len();
+        // The spike's file is the root's, with one line for each of `spike_advisories` added where the root's list closes (none for the real files today, so the two files must be equal); every other line must be the root file's.
+        let count = spike_advisories.len();
         if spike_lines.len() != server_lines.len() + count {
             return Err(format!(
                 "spikes/mls/deny.toml has {} lines and the root deny.toml {}; it must have exactly {count} lines more, one for each of the spike's advisory exceptions",
@@ -431,8 +435,8 @@ mod tests {
                 )
             });
         }
-        // Each added line holds exactly its one exception, in the order of `SPIKE_ADVISORIES`.
-        for (offset, advisory) in SPIKE_ADVISORIES.iter().enumerate() {
+        // Each added line holds exactly its one exception, in the order of `spike_advisories`.
+        for (offset, advisory) in spike_advisories.iter().enumerate() {
             let line = spike_lines[added + offset].trim_end_matches(['\n', '\r']);
             let reason = line
                 .strip_prefix(&format!("  {{ id = \"{advisory}\", reason = \""))
@@ -455,7 +459,10 @@ mod tests {
     /// The spike's audit reads `spikes/mls/deny.toml` and the server's the root `deny.toml`: the two must stay one policy, apart from the exceptions that the owner accepted for the spike only, so that every other rule of the server's policy holds for the spike too, the exceptions never cover the server, and nothing else can join them unnoticed.
     #[test]
     fn the_spike_policy_is_the_servers_plus_its_advisory_exceptions() {
-        assert_eq!(check_spike_policy(SERVER_POLICY, SPIKE_POLICY), Ok(()));
+        assert_eq!(
+            check_spike_policy(SERVER_POLICY, SPIKE_POLICY, &SPIKE_ADVISORIES),
+            Ok(())
+        );
     }
 
     /// The MLS spike's lockfile, as checked out.
@@ -814,45 +821,93 @@ mod tests {
         text.replacen(from, to, 1)
     }
 
-    /// The lines of the exceptions in the spike's policy, in their order there, each with its line break (the comment above the list names the advisories too).
-    fn exception_lines() -> Vec<&'static str> {
-        SPIKE_ADVISORIES
-            .iter()
-            .map(|advisory| {
-                SPIKE_POLICY
-                    .split_inclusive('\n')
-                    .find(|line| !line.trim_start().starts_with('#') && line.contains(advisory))
-                    .unwrap_or_else(|| panic!("spikes/mls/deny.toml has no line for {advisory}"))
-            })
-            .collect()
+    /// A made-up list of advisory exceptions for the spike, for the tests below that check how `check_spike_policy` reads exception lines: the spike has none today (`SPIKE_ADVISORIES` is empty), so without a made-up list no test would reach that part of the check, and a future exception would be the first input it ever saw. Neither ID is a real advisory: an advisory's ID carries the year it was published in, and none has the year 0000.
+    const MADE_UP_ADVISORIES: [&str; 2] = ["RUSTSEC-0000-0001", "RUSTSEC-0000-0002"];
+
+    /// The lines of the made-up exceptions, in the order of `MADE_UP_ADVISORIES` and in the form that `check_spike_policy` requires, each with its line break.
+    const MADE_UP_LINES: [&str; 2] = [
+        "  { id = \"RUSTSEC-0000-0001\", reason = \"made up for the tests\" },\n",
+        "  { id = \"RUSTSEC-0000-0002\", reason = \"made up for the tests\" },\n",
+    ];
+
+    /// A policy of the spike for the tests below: the text of its `deny.toml`, and the advisories whose lines `check_spike_policy` expects it to add to the server's.
+    struct Spike {
+        policy: String,
+        advisories: &'static [&'static str],
     }
 
-    /// The spike's `ignore` list as it stands, from its line `ignore = [` to the line `]` that closes it, with the lines of its exceptions between them: none today, so `ignore = [` followed directly by `]`.
-    fn spike_list() -> String {
-        let list = format!("ignore = [\n{}]\n", exception_lines().concat());
-        assert!(
-            SPIKE_POLICY.contains(&list),
-            "spikes/mls/deny.toml has no list {list:?}"
-        );
-        list
-    }
+    impl Spike {
+        /// The spike as checked out: `spikes/mls/deny.toml`, with `SPIKE_ADVISORIES` (none today).
+        fn real() -> Self {
+            Self {
+                policy: SPIKE_POLICY.to_owned(),
+                advisories: &SPIKE_ADVISORIES,
+            }
+        }
 
-    /// The spike's list with `entry` added as the last line before the `]` that closes it.
-    fn spike_list_with(entry: &str) -> String {
-        let list = spike_list();
-        let head = list
-            .strip_suffix("]\n")
-            .expect("the list ends with the line `]`");
-        format!("{head}{entry}]\n")
-    }
+        /// A made-up spike with the exceptions of `MADE_UP_ADVISORIES`: the server's policy with `MADE_UP_LINES` added inside its `ignore` list, as the spike's file was until December 2026 with its two real exceptions (bayan-server at 7fe83c2).
+        fn made_up() -> Self {
+            Self {
+                policy: edited(
+                    SERVER_POLICY,
+                    "ignore = [\n]\n",
+                    &format!("ignore = [\n{}]\n", MADE_UP_LINES.concat()),
+                ),
+                advisories: &MADE_UP_ADVISORIES,
+            }
+        }
 
-    /// Asserts that the spike's policy, edited as given, fails the check.
-    fn refused(from: &str, to: &str) {
-        let spike = edited(SPIKE_POLICY, from, to);
-        assert!(
-            check_spike_policy(SERVER_POLICY, &spike).is_err(),
-            "an edit of spikes/mls/deny.toml from {from:?} to {to:?} passed the check"
-        );
+        /// The real spike and the made-up one, for the broken examples that hold for any list of exceptions.
+        fn both() -> [Self; 2] {
+            [Self::real(), Self::made_up()]
+        }
+
+        /// `check_spike_policy` with `server` as the root file, `policy` as the spike's, and this spike's advisories.
+        fn check(&self, server: &str, policy: &str) -> Result<(), String> {
+            check_spike_policy(server, policy, self.advisories)
+        }
+
+        /// The lines of the exceptions in this spike's policy, in their order there, each with its line break (the comment above the list names advisories too).
+        fn exception_lines(&self) -> Vec<&str> {
+            self.advisories
+                .iter()
+                .map(|advisory| {
+                    self.policy
+                        .split_inclusive('\n')
+                        .find(|line| !line.trim_start().starts_with('#') && line.contains(advisory))
+                        .unwrap_or_else(|| panic!("the spike's policy has no line for {advisory}"))
+                })
+                .collect()
+        }
+
+        /// The spike's `ignore` list as it stands, from its line `ignore = [` to the line `]` that closes it, with the lines of its exceptions between them: none in the real spike today, so `ignore = [` followed directly by `]`.
+        fn list(&self) -> String {
+            let list = format!("ignore = [\n{}]\n", self.exception_lines().concat());
+            assert!(
+                self.policy.contains(&list),
+                "the spike's policy has no list {list:?}"
+            );
+            list
+        }
+
+        /// The spike's list with `entry` added as the last line before the `]` that closes it.
+        fn list_with(&self, entry: &str) -> String {
+            let list = self.list();
+            let head = list
+                .strip_suffix("]\n")
+                .expect("the list ends with the line `]`");
+            format!("{head}{entry}]\n")
+        }
+
+        /// Asserts that the spike's policy, edited as given, fails the check.
+        fn refused(&self, from: &str, to: &str) {
+            let policy = edited(&self.policy, from, to);
+            assert!(
+                self.check(SERVER_POLICY, &policy).is_err(),
+                "an edit of the spike's policy from {from:?} to {to:?} passed the check with the advisories {:?}",
+                self.advisories
+            );
+        }
     }
 
     /// The spike has no advisory exception of its own since December 2026 (`SPIKE_ADVISORIES` is empty), so its policy is the server's, byte for byte. A new exception, which needs the owner's acceptance, changes this test with the list.
@@ -862,7 +917,26 @@ mod tests {
         assert_eq!(SPIKE_POLICY, SERVER_POLICY);
     }
 
-    /// Exceptions added to the spike's list, each as its last entry: the two that the spike had until December 2026, another as a table and as a bare string, one whose ID is written with a TOML escape (which TOML, and so cargo-deny, reads as RUSTSEC-2026-0387), and one whose reason ends its string to add further keys. Each is refused.
+    /// The made-up spike passes the check with its own list of advisories and with no other: with the real spike's list (none), with its first advisory only, or with both in the other order, the check refuses it, and it refuses the real spike's policy with the made-up list. So the check reads the list that it is given, and the broken examples below fail for their edits alone.
+    #[test]
+    fn the_made_up_spike_passes_with_its_own_list_only() {
+        let made_up = Spike::made_up();
+        assert_eq!(made_up.check(SERVER_POLICY, &made_up.policy), Ok(()));
+        let other_lists: [&[&str]; 3] = [
+            &[],
+            &["RUSTSEC-0000-0001"],
+            &["RUSTSEC-0000-0002", "RUSTSEC-0000-0001"],
+        ];
+        for advisories in other_lists {
+            assert!(
+                check_spike_policy(SERVER_POLICY, &made_up.policy, advisories).is_err(),
+                "the made-up spike passed the check with the advisories {advisories:?}"
+            );
+        }
+        assert!(check_spike_policy(SERVER_POLICY, SPIKE_POLICY, &MADE_UP_ADVISORIES).is_err());
+    }
+
+    /// Exceptions added to the spike's list, each as its last entry: the two that the spike had until December 2026, another as a table and as a bare string, one whose ID is written with a TOML escape (which TOML, and so cargo-deny, reads as RUSTSEC-2026-0387), and one whose reason ends its string to add further keys. Each is refused, in the real spike's list and in the made-up one.
     #[test]
     fn refuses_an_exception_in_the_spikes_list() {
         let entries = [
@@ -876,125 +950,224 @@ mod tests {
             ),
             "  { id = \"RUSTSEC-2026-9999\", reason = \"a\", db-urls = [\"x\"], note = \"b\" },\n",
         ];
-        for entry in entries {
-            refused(&spike_list(), &spike_list_with(entry));
+        for spike in Spike::both() {
+            for entry in entries {
+                spike.refused(&spike.list(), &spike.list_with(entry));
+            }
         }
     }
 
     #[test]
     fn refuses_the_list_closed_differently() {
-        let list = spike_list();
-        let head = list
-            .strip_suffix("]\n")
-            .expect("the list ends with the line `]`");
-        // A trailing space after `]`, then a key before a later `]`, as the security review found.
-        refused(
-            &list,
-            &format!("{head}] \ndb-urls = [\"https://example.invalid/advisory-db\"\n]\n"),
-        );
-        // An exception on the line that closes the list.
-        refused(&list, &format!("{head}  \"RUSTSEC-2026-9999\" ]\n"));
-        // The whole list on one line, with an exception.
-        refused(&list, "ignore = [\"RUSTSEC-2026-9999\"]\n");
+        for spike in Spike::both() {
+            let list = spike.list();
+            let head = list
+                .strip_suffix("]\n")
+                .expect("the list ends with the line `]`");
+            // A trailing space after `]`, then a key before a later `]`, as the security review found.
+            spike.refused(
+                &list,
+                &format!("{head}] \ndb-urls = [\"https://example.invalid/advisory-db\"\n]\n"),
+            );
+            // An exception on the line that closes the list.
+            spike.refused(&list, &format!("{head}  \"RUSTSEC-2026-9999\" ]\n"));
+            // The whole list on one line, with an exception.
+            spike.refused(&list, "ignore = [\"RUSTSEC-2026-9999\"]\n");
+            // The list closed on the last exception's own line, where the spike has an exception.
+            let lines = spike.exception_lines();
+            if let Some(line) = lines.last() {
+                spike.refused(&format!("{line}]\n"), &line.replace(" },\n", " } ]\n"));
+            }
+        }
     }
 
     #[test]
     fn refuses_an_exception_outside_the_ignore_list() {
         let exception = "  { id = \"RUSTSEC-2026-9999\", reason = \"another\" },\n";
-        // Above the list, in [advisories].
-        refused("ignore = [\n", &format!("{exception}ignore = [\n"));
-        // After the list.
-        let list = spike_list();
-        refused(&list, &format!("{list}{exception}"));
+        for spike in Spike::both() {
+            // Above the list, in [advisories].
+            spike.refused("ignore = [\n", &format!("{exception}ignore = [\n"));
+            // After the list.
+            let list = spike.list();
+            spike.refused(&list, &format!("{list}{exception}"));
+            // One of the spike's own exceptions moved above the list: a line that the spike's file adds is then outside it.
+            for line in spike.exception_lines() {
+                let moved = edited(&spike.policy, line, "");
+                let moved = edited(&moved, "ignore = [\n", &format!("{line}ignore = [\n"));
+                assert!(
+                    spike.check(SERVER_POLICY, &moved).is_err(),
+                    "the exception {line:?}, moved above the list, passed the check"
+                );
+            }
+        }
     }
 
-    /// An entry in the server's own list, added to both files so that the spike's file is still the root's plus its lines: each is refused, and for that reason, however the entry writes its ID.
+    /// An entry in the server's own list, added to both files so that the spike's file is still the root's plus its lines: each is refused, and for that reason, however the entry writes its ID, with the real spike's list and with the made-up one.
     #[test]
     fn refuses_any_entry_in_the_servers_own_list() {
-        let mut entries = vec![
-            // RUSTSEC-2026-0387 with a TOML Unicode escape for the first 0 of 0387, which TOML, and so cargo-deny, reads as the same ID.
-            concat!(
-                r#"  { id = "RUSTSEC-2026-\u0030387", reason = "escaped" },"#,
-                "\n"
-            ),
-            // Another advisory, as a bare string and as a table.
-            "  \"RUSTSEC-2026-9999\",\n",
-            "  { id = \"RUSTSEC-2026-9999\", reason = \"another\" },\n",
-            // The two exceptions that the spike had until December 2026.
-            "  { id = \"RUSTSEC-2026-0387\", reason = \"crypto-bigint 0.5.5\" },\n",
-            "  { id = \"RUSTSEC-2026-0620\", reason = \"curve25519-dalek 4.1.3\" },\n",
-        ];
-        // The spike's own exceptions, if it has any, in the server's list too.
-        entries.extend(exception_lines());
-        for entry in entries {
-            let server = edited(
-                SERVER_POLICY,
-                "ignore = [\n",
-                &format!("ignore = [\n{entry}"),
-            );
-            let spike = edited(
-                SPIKE_POLICY,
-                "ignore = [\n",
-                &format!("ignore = [\n{entry}"),
-            );
-            let Err(error) = check_spike_policy(&server, &spike) else {
-                panic!("an entry {entry:?} in both lists passed the check");
-            };
-            assert!(
-                error.contains("is not empty"),
-                "an entry {entry:?} in both lists was refused for another reason: {error}"
-            );
+        for spike in Spike::both() {
+            let mut entries = vec![
+                // RUSTSEC-2026-0387 with a TOML Unicode escape for the first 0 of 0387, which TOML, and so cargo-deny, reads as the same ID.
+                concat!(
+                    r#"  { id = "RUSTSEC-2026-\u0030387", reason = "escaped" },"#,
+                    "\n"
+                ),
+                // Another advisory, as a bare string and as a table.
+                "  \"RUSTSEC-2026-9999\",\n",
+                "  { id = \"RUSTSEC-2026-9999\", reason = \"another\" },\n",
+                // The two exceptions that the spike had until December 2026.
+                "  { id = \"RUSTSEC-2026-0387\", reason = \"crypto-bigint 0.5.5\" },\n",
+                "  { id = \"RUSTSEC-2026-0620\", reason = \"curve25519-dalek 4.1.3\" },\n",
+            ];
+            // The spike's own exceptions, if it has any, in the server's list too.
+            entries.extend(spike.exception_lines());
+            for entry in entries {
+                let server = edited(
+                    SERVER_POLICY,
+                    "ignore = [\n",
+                    &format!("ignore = [\n{entry}"),
+                );
+                let policy = edited(
+                    &spike.policy,
+                    "ignore = [\n",
+                    &format!("ignore = [\n{entry}"),
+                );
+                let Err(error) = spike.check(&server, &policy) else {
+                    panic!("an entry {entry:?} in both lists passed the check");
+                };
+                assert!(
+                    error.contains("is not empty"),
+                    "an entry {entry:?} in both lists was refused for another reason: {error}"
+                );
+            }
         }
     }
 
     #[test]
     fn refuses_an_added_key_in_advisories_or_anywhere_else() {
-        refused(
-            "unsound = \"all\"\n",
-            "unsound = \"all\"\ndb-urls = [\"https://example.invalid/advisory-db\"]\n",
-        );
-        refused(
-            "[licenses]\n",
-            "[licenses]\nexceptions = [{ crate = \"x\", allow = [\"GPL-3.0\"] }]\n",
-        );
-        refused("[bans]\n", "[bans]\nskip = [\"cc\"]\n");
+        for spike in Spike::both() {
+            spike.refused(
+                "unsound = \"all\"\n",
+                "unsound = \"all\"\ndb-urls = [\"https://example.invalid/advisory-db\"]\n",
+            );
+            spike.refused(
+                "[licenses]\n",
+                "[licenses]\nexceptions = [{ crate = \"x\", allow = [\"GPL-3.0\"] }]\n",
+            );
+            spike.refused("[bans]\n", "[bans]\nskip = [\"cc\"]\n");
+        }
     }
 
-    /// The third review's construct, in both files so that the spike's file is still the root's plus its lines: under `[advisories]`, a `db-path` written as a multi-line literal string whose text is a fake empty list, followed by a real one-line list that ignores the spike's first advisory. cargo-deny 0.21.0 accepts such a file and honours the real list; the check refuses it, and for that reason.
+    /// The third review's construct, in both files so that the spike's file is still the root's plus its lines: under `[advisories]`, a `db-path` written as a multi-line literal string whose text is a fake empty list, followed by a real one-line list that ignores RUSTSEC-2026-0387, the first of the spike's two former exceptions. cargo-deny 0.21.0 accepts such a file and honours the real list; the check refuses it, and for that reason, with the real spike's list and with the made-up one.
     #[test]
     fn refuses_a_multi_line_string_that_hides_a_fake_list() {
-        let lines = exception_lines().concat();
-        let real = "ignore = [\"RUSTSEC-2026-0387\"]\n";
-        let server = edited(
-            SERVER_POLICY,
-            "ignore = [\n]\n",
-            &format!("db-path = '''\nignore = [\n]\n'''\n{real}"),
-        );
-        let spike = edited(
-            SPIKE_POLICY,
-            &format!("ignore = [\n{lines}]\n"),
-            &format!("db-path = '''\nignore = [\n{lines}]\n'''\n{real}"),
-        );
-        let Err(error) = check_spike_policy(&server, &spike) else {
-            panic!("a multi-line string that hides a fake list passed the check");
-        };
-        assert!(
-            error.contains("multi-line strings"),
-            "the multi-line string was refused for another reason: {error}"
-        );
+        for spike in Spike::both() {
+            let lines = spike.exception_lines().concat();
+            let real = "ignore = [\"RUSTSEC-2026-0387\"]\n";
+            let server = edited(
+                SERVER_POLICY,
+                "ignore = [\n]\n",
+                &format!("db-path = '''\nignore = [\n]\n'''\n{real}"),
+            );
+            let policy = edited(
+                &spike.policy,
+                &format!("ignore = [\n{lines}]\n"),
+                &format!("db-path = '''\nignore = [\n{lines}]\n'''\n{real}"),
+            );
+            let Err(error) = spike.check(&server, &policy) else {
+                panic!("a multi-line string that hides a fake list passed the check");
+            };
+            assert!(
+                error.contains("multi-line strings"),
+                "the multi-line string was refused for another reason: {error}"
+            );
+        }
     }
 
     #[test]
     fn refuses_a_rule_changed_in_one_file_only() {
-        refused(
-            "multiple-versions = \"warn\"\n",
-            "multiple-versions = \"allow\"\n",
+        for spike in Spike::both() {
+            spike.refused(
+                "multiple-versions = \"warn\"\n",
+                "multiple-versions = \"allow\"\n",
+            );
+            let server = edited(
+                SERVER_POLICY,
+                "multiple-versions = \"warn\"\n",
+                "multiple-versions = \"deny\"\n",
+            );
+            assert!(spike.check(&server, &spike.policy).is_err());
+        }
+    }
+
+    // The broken examples below edit the made-up spike's exception lines, as main's tests edited the spike's two real exceptions until December 2026 (bayan-server at 7fe83c2): they reach the check of each exception line, which the real spike, with no exception, cannot reach.
+
+    #[test]
+    fn refuses_a_further_exception_as_a_bare_string() {
+        let spike = Spike::made_up();
+        for line in spike.exception_lines() {
+            // On a line of its own, and on an exception's own line; cargo-deny applies both.
+            spike.refused(line, &format!("{line}  \"RUSTSEC-2026-9999\",\n"));
+            spike.refused(line, &line.replace(" },\n", " }, \"RUSTSEC-2026-9999\",\n"));
+        }
+    }
+
+    #[test]
+    fn refuses_a_further_table_on_an_exceptions_line() {
+        let spike = Spike::made_up();
+        for line in spike.exception_lines() {
+            spike.refused(
+                line,
+                &line.replace(
+                    " },\n",
+                    " }, { id = \"RUSTSEC-2026-9999\", reason = \"another\" },\n",
+                ),
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_a_missing_exception_or_another_order() {
+        let spike = Spike::made_up();
+        let lines = spike.exception_lines();
+        for line in &lines {
+            spike.refused(line, "");
+        }
+        let all = lines.concat();
+        let reversed: String = lines.iter().rev().copied().collect();
+        assert_ne!(
+            all, reversed,
+            "the made-up spike has at least two exceptions"
         );
-        let server = edited(
-            SERVER_POLICY,
-            "multiple-versions = \"warn\"\n",
-            "multiple-versions = \"deny\"\n",
-        );
-        assert!(check_spike_policy(&server, SPIKE_POLICY).is_err());
+        spike.refused(&all, &reversed);
+    }
+
+    #[test]
+    fn refuses_a_reason_that_could_end_its_string_or_escape() {
+        let spike = Spike::made_up();
+        for line in spike.exception_lines() {
+            spike.refused(
+                line,
+                &line.replace(
+                    "reason = \"",
+                    "reason = \"a\", db-urls = [\"x\"], note = \"",
+                ),
+            );
+            spike.refused(line, &line.replace("reason = \"", "reason = \"a \\u0022 "));
+        }
+    }
+
+    /// An exception with an empty reason: the one form of an exception line that the broken examples of 7fe83c2 did not try.
+    #[test]
+    fn refuses_an_exception_without_a_reason() {
+        let spike = Spike::made_up();
+        for line in spike.exception_lines() {
+            let without = line.replace("reason = \"made up for the tests\"", "reason = \"\"");
+            assert_ne!(
+                without, line,
+                "the edit did not empty the reason of {line:?}"
+            );
+            spike.refused(line, &without);
+        }
     }
 }
