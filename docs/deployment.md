@@ -74,7 +74,7 @@ curl http://127.0.0.1:8080/version
 docker inspect --format '{{.State.Health.Status}}' bayan-server   # healthy
 ```
 
-`scripts/container-smoke-test.sh <image>` runs all of this automatically, including checks that the root filesystem is read-only, every process runs as uid 65532 and the server stops cleanly; CI runs it on every pull request.
+`scripts/container-smoke-test.sh <image>` runs all of this automatically, including checks that the root filesystem is read-only, every process runs as uid 65532, and the server sends exactly the expected security headers and stops cleanly; CI runs it on every pull request. It compiles the test of the security headers, for which it needs the Rust toolchain pinned in `rust-toolchain.toml`.
 
 ## Stop, upgrade, back up
 
