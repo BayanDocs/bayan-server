@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Smoke test for the bayan-server container image (SRV-001). Usage: scripts/container-smoke-test.sh <image>
 #
-# First it checks that the image contains only the files the Dockerfile puts there. Then it runs the image the way operators should: read-only root filesystem, all capabilities dropped, no privilege escalation, a named volume at /data. It checks that the container becomes healthy through its own HEALTHCHECK, answers /healthz, /readyz and /version, runs as the non-root user, stored its SQLite database on the volume, cannot write to its root filesystem, writes JSON logs, and stops cleanly on SIGTERM within Docker's default stop timeout even while a client holds a half-sent request open. It prints the image size at the end.
+# First it checks that the image contains only the files the Dockerfile puts there. Then it runs the image the way operators should: read-only root filesystem, all capabilities dropped, no privilege escalation, a named volume at /data, and a folder with a small web page, mounted read-only. It checks that the container becomes healthy through its own HEALTHCHECK, answers /healthz, /readyz and /version, sends exactly the security headers that crates/bayan-server/tests/http.rs expects (the pinned Rust toolchain compiles that test), runs as the non-root user, stored its SQLite database on the volume, cannot write to its root filesystem, writes JSON logs, and stops cleanly on SIGTERM within Docker's default stop timeout even while a client holds a half-sent request open. It prints the image size at the end.
 set -euo pipefail
 
 image="${1:?usage: $0 <image>}"
@@ -9,12 +9,13 @@ name="bayan-smoke-$$"
 volume="bayan-smoke-data-$$"
 holder=""
 saved="$(mktemp)"
+web="$(mktemp -d)"
 
 cleanup() {
   if [ -n "$holder" ]; then kill "$holder" 2>/dev/null || true; fi
   docker rm -f "$name" >/dev/null 2>&1 || true
   docker volume rm "$volume" >/dev/null 2>&1 || true
-  rm -f "$saved"
+  rm -rf "$saved" "$web"
 }
 trap cleanup EXIT
 
@@ -47,10 +48,15 @@ PY
 [ "$contents" = "$expected" ] || fail "the image's files are not the expected ones: $(echo "$contents" | tr '\n' ';')"
 pass "the image contains only the server binary, /data (uid 65532, mode 0700), /etc/passwd and /etc/group"
 
+# A small web page for the server to serve. The server's user must be able to read it, and mktemp makes a folder that only its owner can enter.
+echo '<!doctype html><title>Smoke test</title>' >"$web/index.html"
+chmod -R a+rX "$web"
+
 docker volume create "$volume" >/dev/null
 docker run --detach --name "$name" \
   --read-only --cap-drop ALL --security-opt no-new-privileges \
   --volume "$volume:/data" --publish 127.0.0.1::8080 \
+  --volume "$web:/web:ro" --env BAYAN_WEB_DIR=/web \
   "$image" >/dev/null
 
 # Wait up to 60 seconds for the image's HEALTHCHECK (`bayan-server healthcheck`) to report healthy.
@@ -72,9 +78,12 @@ pass "/readyz answers ready (SQLite database migrated)"
 version="$(curl --fail --silent --show-error "$base/version")"
 echo "$version" | grep -q '"name":"bayan-server"' || fail "/version returned: $version"
 pass "/version answers $version"
-headers="$(curl --fail --silent --show-error --head "$base/healthz")"
-echo "$headers" | grep -qi '^content-security-policy: ' || fail "missing Content-Security-Policy header"
-pass "security headers present"
+# tests/http.rs holds the security headers that the server must send, and its test for a running server compares them with the container's, so that the list is not repeated here. `cargo test` also succeeds when no test has the given name, so its result must say that one passed.
+headers="$(cd "$(dirname "$0")/.." && BAYAN_TEST_SERVER="127.0.0.1:${port}" \
+  cargo test --locked --package bayan-server --test http -- --ignored --exact a_running_server_sends_the_security_headers)" \
+  || fail "the test of the security headers failed: $headers"
+grep -q '^test result: ok\. 1 passed;' <<<"$headers" || fail "the test of the security headers did not run: $headers"
+pass "the web page, the endpoints and error responses carry exactly the security headers that tests/http.rs expects"
 
 # AC-2: non-root user and read-only root filesystem.
 [ "$(docker inspect --format '{{.HostConfig.ReadonlyRootfs}}' "$name")" = true ] || fail "root filesystem is not read-only"
