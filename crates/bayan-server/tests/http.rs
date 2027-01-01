@@ -3,6 +3,7 @@
 mod common;
 
 use std::collections::BTreeMap;
+use std::net::SocketAddr;
 use std::time::Duration;
 
 use axum::Router;
@@ -180,6 +181,31 @@ async fn health_and_version_endpoints() {
     assert_security_headers(&wrong_method);
 
     server.stop().await;
+}
+
+/// The same check for a server that is already running and serves a web page, at the address in `BAYAN_TEST_SERVER`. `scripts/container-smoke-test.sh` runs it against the container image, so that what the build that ships sends is compared with the same lists, and no second copy of them is needed.
+#[tokio::test]
+#[ignore = "needs a running server; scripts/container-smoke-test.sh runs it against the container image"]
+async fn a_running_server_sends_the_security_headers() {
+    let addr: SocketAddr = std::env::var("BAYAN_TEST_SERVER")
+        .expect("BAYAN_TEST_SERVER must name the address of a running server")
+        .parse()
+        .expect("BAYAN_TEST_SERVER must be an IP address with a port, such as 127.0.0.1:8080");
+
+    for (request, status) in [
+        ("GET /", 200), // the web page
+        ("GET /healthz", 200),
+        ("HEAD /healthz", 200),
+        ("GET /readyz", 200),
+        ("GET /version", 200),
+        ("GET /no-such-route", 404),
+        ("DELETE /healthz", 405),
+    ] {
+        let raw = format!("{request} HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n");
+        let response = common::request(addr, raw.as_bytes()).await;
+        assert_eq!(response.status, status, "{request}");
+        assert_security_headers(&response);
+    }
 }
 
 #[tokio::test]
