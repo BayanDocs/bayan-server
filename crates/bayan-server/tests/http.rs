@@ -183,7 +183,7 @@ async fn health_and_version_endpoints() {
     server.stop().await;
 }
 
-/// The same check for a server that is already running and serves a web page, at the address in `BAYAN_TEST_SERVER`. `scripts/container-smoke-test.sh` runs it against the container image, so that what the build that ships sends is compared with the same lists, and no second copy of them is needed.
+/// Checks the security headers of a server that is already running and serves a web page and a script file, `/app.js`, at the address in `BAYAN_TEST_SERVER`. `scripts/container-smoke-test.sh` runs it against the container image, so that what the build that ships sends is compared with the lists above too, and no second copy of them is needed.
 #[tokio::test]
 #[ignore = "needs a running server; scripts/container-smoke-test.sh runs it against the container image"]
 async fn a_running_server_sends_the_security_headers() {
@@ -193,7 +193,8 @@ async fn a_running_server_sends_the_security_headers() {
         .expect("BAYAN_TEST_SERVER must be an IP address with a port, such as 127.0.0.1:8080");
 
     for (request, status) in [
-        ("GET /", 200), // the web page
+        ("GET /", 200),       // the web page
+        ("GET /app.js", 200), // the script file
         ("GET /healthz", 200),
         ("HEAD /healthz", 200),
         ("GET /readyz", 200),

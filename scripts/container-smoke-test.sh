@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Smoke test for the bayan-server container image (SRV-001). Usage: scripts/container-smoke-test.sh <image>
 #
-# First it checks that the image contains only the files the Dockerfile puts there. Then it runs the image the way operators should: read-only root filesystem, all capabilities dropped, no privilege escalation, a named volume at /data, and a folder with a small web page, mounted read-only. It checks that the container becomes healthy through its own HEALTHCHECK, answers /healthz, /readyz and /version, sends exactly the security headers that crates/bayan-server/tests/http.rs expects (the pinned Rust toolchain compiles that test), runs as the non-root user, stored its SQLite database on the volume, cannot write to its root filesystem, writes JSON logs, and stops cleanly on SIGTERM within Docker's default stop timeout even while a client holds a half-sent request open. It prints the image size at the end.
+# First it checks that the image contains only the files the Dockerfile puts there. Then it runs the image the way operators should: read-only root filesystem, all capabilities dropped, no privilege escalation, a named volume at /data, and a folder with a small web page and a script file, mounted read-only. It checks that the container becomes healthy through its own HEALTHCHECK, answers /healthz, /readyz and /version, sends exactly the security headers that crates/bayan-server/tests/http.rs expects (the pinned Rust toolchain compiles that test), runs as the non-root user, stored its SQLite database on the volume, cannot write to its root filesystem, writes JSON logs, and stops cleanly on SIGTERM within Docker's default stop timeout even while a client holds a half-sent request open. It prints the image size at the end.
 set -euo pipefail
 
 image="${1:?usage: $0 <image>}"
@@ -48,8 +48,9 @@ PY
 [ "$contents" = "$expected" ] || fail "the image's files are not the expected ones: $(echo "$contents" | tr '\n' ';')"
 pass "the image contains only the server binary, /data (uid 65532, mode 0700), /etc/passwd and /etc/group"
 
-# A small web page for the server to serve. The server's user must be able to read it, and mktemp makes a folder that only its owner can enter.
+# A small web page and a script file for the server to serve. The server's user must be able to read them, and mktemp makes a folder that only its owner can enter.
 echo '<!doctype html><title>Smoke test</title>' >"$web/index.html"
+echo 'export {};' >"$web/app.js"
 chmod -R a+rX "$web"
 
 docker volume create "$volume" >/dev/null
@@ -83,7 +84,7 @@ headers="$(cd "$(dirname "$0")/.." && BAYAN_TEST_SERVER="127.0.0.1:${port}" \
   cargo test --locked --package bayan-server --test http -- --ignored --exact a_running_server_sends_the_security_headers)" \
   || fail "the test of the security headers failed: $headers"
 grep -q '^test result: ok\. 1 passed;' <<<"$headers" || fail "the test of the security headers did not run: $headers"
-pass "the web page, the endpoints and error responses carry exactly the security headers that tests/http.rs expects"
+pass "the web page, the script file, the endpoints and error responses carry exactly the security headers that tests/http.rs expects"
 
 # AC-2: non-root user and read-only root filesystem.
 [ "$(docker inspect --format '{{.HostConfig.ReadonlyRootfs}}' "$name")" = true ] || fail "root filesystem is not read-only"
