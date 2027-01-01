@@ -33,7 +33,7 @@ Run `cargo xtask verify` before every push. In order it runs the supply-chain ch
 
 - `cargo xtask test-postgres` with `BAYAN_TEST_POSTGRES_URL` set: the PostgreSQL integration tests, the server with PostgreSQL (`tests/postgres.rs`) and the comparison of the schemas that both backends' migrations create (`tests/migrations.rs`), which are ignored in plain `cargo test` because they need a server;
 - `cargo xtask sqlx-prepare --check` with `BAYAN_SQLX_POSTGRES_URL` set: the committed sqlx query metadata (`crates/bayan-db-*/.sqlx/`) must match the migrations and queries;
-- the container build, `scripts/container-smoke-test.sh` (read-only root filesystem, non-root user, health check, security headers, clean shutdown) and the grype vulnerability scan of the image and of `Cargo.lock`. For the security headers, the smoke test compiles `tests/http.rs` and runs its test for a running server, which is ignored in plain `cargo test`, against the container;
+- the container build, the grype vulnerability scan of the image and of `Cargo.lock`, and `scripts/container-smoke-test.sh` (read-only root filesystem, non-root user, health check, security headers, clean shutdown). For the security headers, the smoke test compiles `tests/http.rs` and runs its test for a running server, which is ignored in plain `cargo test`, against the container;
 - `cargo xtask mls-spike-wasm`: the MLS spike's tests compiled to WebAssembly, in Node.js and in headless Chromium;
 - `scripts/test-dev-setup.sh`, in the verification gate's job before it installs cargo-deny: the rules by which `scripts/dev-setup.sh` uses a tool that is already installed (see below).
 
